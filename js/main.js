@@ -17,7 +17,7 @@ route('home', v => {
   const tiles = [
     ['❖', '이어 읽기', '#4338ca', pos && NODES[pos.node] ? `read/${pos.node}/b/${pos.block}` : 'sn'], ['✦', '이어 풀기', '#0f766e', cur ? 'quiz/play' : 'quiz'], ['↻', `오늘의 복습${due ? ' ' + due : ''}`, '#7e22ce', 'quiz'],
     ['⌕', '검색', '#0369a1', 'search'], ['🏁', '먼저 볼 사상가', '#c2410c', 'st/prio'], ['▤', '기출통계', '#be123c', 'st'],
-    ['🧭', '사상가 허브', '#15803d', lastCards[0] ? 'hub/' + lastCards[0] : 'st/cards'], ['🔖', '책갈피', '#e11d48', 'my/marks'], ['📝', '내 메모', '#4d7c0f', 'my/marks'],
+    ['🧭', '사상가 허브', '#15803d', lastCards[0] ? 'hub/' + lastCards[0] : 'st/cards'], ['🔖', '책갈피', '#e11d48', 'my/marks/bm'], ['📝', '내 메모', '#4d7c0f', 'my/marks/memo'],
     ['⏱', '타이머', '#4f46e5', 'my/timer'], ['📅', '월 계획', '#a16207', 'my/plan'], ['⚙', '설정', '#475569', 'settings']
   ];
   v.innerHTML = `<div class="hero"><div class="app">EL SUBNOTE · 도덕·윤리 임용</div><div class="full">최강<b>el</b>서브노트 및 인출과<br>기출통계분석 다이어리북</div>
@@ -46,17 +46,25 @@ route('home', v => {
 let _blkText = null;
 function allBlocksText() {
   if (_blkText) return _blkText;
-  _blkText = Object.values(BLOCKS).map(({ b, node, sec }) => {
+  // 소단원 제목과 단원 맨 앞 ‘핵심 압축’도 찾는다 (예: ‘성기호설’은 정약용의 소단원 제목)
+  const heads = [];
+  Object.values(NODES).forEach(({ node }) => {
+    const first = (node.pre || [])[0] || node.secs[0]?.blocks[0];
+    if (node.core && first) heads.push({ id: first.id, t: '핵심 압축: ' + node.core.paras.map(plainRuns).join(' ') + ' / ' + node.core.chips.join(' · '), node, sec: { num: '', title: '핵심 압축' }, page: node.page, cho: null });
+    node.secs.forEach(s => s.blocks[0] && heads.push({ id: s.blocks[0].id, t: `${s.num} ${s.title}`, node, sec: s, page: s.page || s.blocks[0].page, cho: null }));
+  });
+  _blkText = heads.concat(Object.values(BLOCKS).map(({ b, node, sec }) => {
     let t = '';
     if (b.runs) t = plainRuns(b.runs);
     else if (b.rows) t = b.rows.map(r => r.map(c => c.paras.map(plainRuns).join(' ')).join(' | ')).join(' / ');
     else t = (b.title || '') + ' ' + (b.paras || []).map(plainRuns).join(' ');
     if (b.pen) t += ' ✍ ' + b.pen.map(p => p.t).join(' ');
     return { id: b.id, t, node, sec, page: b.page, cho: null };
-  });
+  }));
   return _blkText;
 }
-route('search', (v, q0) => {
+route('search', (v, ...qs) => {
+  const q0 = qs.join('/');
   setTitle('통합 검색');
   v.innerHTML = `<div class="sInput"><input id="q" placeholder="사상가·용어·어구 (초성도 됨: ㅅㄱㅎㅅ)" value="${esc(q0 || '')}" autocomplete="off"></div><div id="res"></div>`;
   const run = q => {
@@ -80,9 +88,11 @@ route('search', (v, q0) => {
       ${grp('#e11d48', '🔖 책갈피·형광펜', bk.length)}${bk.map(x => `<div class="mItem" data-go="${x.st ? 'st/page/' + x.st : `read/${x.node}/b/${x.block}`}" style="--c:#e11d48"><span class="ico">🔖</span><div class="tx"><b>${x.st ? '통계 ' + x.st + '쪽' : x.page + '쪽'}</b><span>${markHit(x.text, q)}</span></div></div>`).join('')}
       ${grp('#a16207', '📅 일정', pl.length)}${pl.map(x => `<div class="mItem" data-go="my/plan" style="--c:#a16207"><span class="ico">📅</span><div class="tx"><b>${x.d}</b><span>${markHit(x.t, q)}</span></div></div>`).join('')}`;
   };
-  let t; $('#q').oninput = e => { clearTimeout(t); t = setTimeout(() => { run(e.target.value); history.replaceState(null, '', '#search/' + encodeURIComponent(e.target.value)); }, 250); };
+  // 쓰는 동안 0.25초 쉬면 찾는다. 그사이 다른 화면으로 옮겼으면 아무것도 하지 않는다 (주소가 검색으로 되돌아가지 않게)
+  let t; $('#q').oninput = e => { clearTimeout(t); t = setTimeout(() => { if (!e.target.isConnected) return; run(e.target.value); history.replaceState(null, '', '#search/' + encodeURIComponent(e.target.value)); }, 250); };
+  onLeave(() => clearTimeout(t));
   v.onclick = e => { const g = e.target.closest('[data-go]'); if (g) go(g.dataset.go); };
-  run(q0 || ''); setTimeout(() => $('#q').focus(), 100);
+  run(q0 || ''); setTimeout(() => $('#q')?.focus(), 100);
 });
 
 // ---------- 사상가 허브 · 추출 보기 ----------
@@ -143,10 +153,10 @@ route('settings', v => {
     if (e.target.id === 'chk') { toast('확인하는 중…'); const r = await checkNow(); toast(r ? '확인했습니다.' : '인터넷 연결을 확인해 주세요.'); return render(); }
     if (e.target.id === 'mcShift') { S.memoColors.push(S.memoColors.shift()); saveSet(); snd('tap'); return render(); }
     if (e.target.id === 'pinSet') {
-      if (S.pin) { S.pin = ''; saveSet(); toast('PIN 잠금을 해제했습니다.'); return render(); }
-      const p = prompt('새 PIN (숫자 4~6자리)'); if (!/^\d{4,6}$/.test(p || '')) return toast('숫자 4~6자리로 입력하세요.');
+      if (S.pin) { S.pin = ''; S.pinLen = 0; saveSet(); toast('PIN 잠금을 해제했습니다.'); return render(); }
+      const p = prompt('새 PIN (숫자 4~6자리)\nPIN을 잊으면 접속코드로 풀 수 있습니다.'); if (p == null) return; if (!/^\d{4,6}$/.test(p)) return toast('숫자 4~6자리로 입력하세요.');
       if (prompt('한 번 더 입력') !== p) return toast('PIN이 서로 다릅니다.');
-      S.pin = await pinHash(p); saveSet(); toast('PIN 잠금을 설정했습니다.'); return render();
+      S.pin = await pinHash(p); S.pinLen = p.length; saveSet(); toast('PIN 잠금을 설정했습니다.'); return render();
     }
     if (e.target.id === 'wipe') { if (confirm('이 기기의 메모·책갈피·일정·기록을 모두 지울까요? 백업이 없으면 되돌릴 수 없습니다.')) { store.keys().filter(k => !['settings', ...PRIVATE_KEYS].includes(k)).forEach(store.del); toast('지웠습니다.'); render(); } }
   };
@@ -154,7 +164,9 @@ route('settings', v => {
     const k = e.target.dataset.sel || e.target.dataset.date || e.target.dataset.txt;
     if (k) { const val = e.target.value; S[k] = e.target.dataset.sel && /^-?\d+(\.\d+)?$/.test(val) && k !== 'qSize' ? +val : val; saveSet(); snd('tap'); }
   };
-  v.oninput = e => { const k = e.target.dataset.rng; if (!k) return; S[k] = +e.target.value; saveSet(); const f = { fs: x => Math.round(x * 100) + '%', lh: x => (+x).toFixed(1), vol: x => Math.round(x * 100) + '%' }[k]; $('#rv_' + k).textContent = f(S[k]); };
+  v.oninput = e => {
+    if (e.target.dataset.txt) { S[e.target.dataset.txt] = e.target.value; store.set('settings', S); return; }   // 시험 이름: 쓰는 대로 저장
+    const k = e.target.dataset.rng; if (!k) return; S[k] = +e.target.value; saveSet(); const f = { fs: x => Math.round(x * 100) + '%', lh: x => (+x).toFixed(1), vol: x => Math.round(x * 100) + '%' }[k]; $('#rv_' + k).textContent = f(S[k]); };
 });
 async function pinHash(p) {
   const d = new TextEncoder().encode('elsn-salt-2026:' + p);
@@ -166,15 +178,33 @@ function pinGate(done) {
   if (!S.pin) return done();
   const o = document.createElement('div');
   o.style.cssText = 'position:fixed;inset:0;z-index:90;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px';
-  o.innerHTML = `<div class="lock"><div class="logo">🔒</div><div class="h1">PIN 입력</div><div class="codeIn"><input type="password" inputmode="numeric" maxlength="6" id="pinIn"></div><div class="small" id="pinMsg">설정에서 정한 PIN을 입력하세요.</div></div>`;
+  o.innerHTML = `<div class="lock"><div class="logo">🔒</div><div class="h1">PIN 입력</div><div class="codeIn"><input type="password" inputmode="numeric" maxlength="6" autocomplete="off" id="pinIn"></div><div class="small" id="pinMsg">설정에서 정한 PIN을 입력하세요.</div>
+    <button class="btn ghost sm" id="pinLost">PIN을 잊었어요</button></div>`;
   document.body.appendChild(o);
-  const inp = o.querySelector('#pinIn'); inp.focus();
-  inp.oninput = async () => { if (inp.value.length >= 4 && await pinHash(inp.value) === S.pin) { snd('ok'); o.remove(); done(); } else if (inp.value.length === 6) { snd('bad'); inp.value = ''; o.querySelector('#pinMsg').textContent = 'PIN이 맞지 않습니다.'; } };
+  const inp = o.querySelector('#pinIn'), msg = o.querySelector('#pinMsg'), n = S.pinLen || 0;
+  const open = () => { snd('ok'); o.remove(); done(); };
+  inp.focus();
+  inp.oninput = async () => {
+    const val = inp.value.replace(/\D/g, ''); if (val !== inp.value) inp.value = val;
+    if (val.length < 4 || (n && val.length < n)) return;
+    if (await pinHash(val) === S.pin) return open();
+    if (n || val.length === 6) { snd('bad'); buzz([40, 40, 80]); inp.value = ''; msg.textContent = 'PIN이 맞지 않습니다. 다시 입력하세요.'; }
+  };
+  // PIN을 잊었을 때: 이 기기에 등록된 접속코드를 넣으면 PIN이 풀린다 (기록은 그대로)
+  o.querySelector('#pinLost').onclick = () => {
+    const c = prompt('PIN을 풀려면 이 앱의 접속코드를 입력하세요. (예: EL-AB12-CD34)');
+    if (c == null) return;
+    const clean = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^EL(?=.{8}$)/, '');
+    const mine = window.licenseInfo ? licenseInfo().code : '';
+    if (mine && clean(c) === clean(mine)) { S.pin = ''; S.pinLen = 0; saveSet(); toast('PIN 잠금을 풀었습니다. 설정에서 다시 정할 수 있습니다.', 3200); open(); }
+    else { snd('bad'); msg.textContent = '접속코드가 맞지 않습니다.'; }
+  };
 }
 
 // ---------- 시작 ----------
 (function init() {
   applySet();
+  try { history.scrollRestoration = 'manual'; } catch (e) { }   // 읽던 위치는 앱이 직접 맞춘다
   $('#tabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (!b) return; snd('tap'); buzz(8); go(b.dataset.tab); };
   $('#btnSearch').onclick = () => go('search');
   $('#btnSet').onclick = () => go('settings');

@@ -62,10 +62,13 @@ function stPage(v, p) {
     if (e.target.id === 'zi') zoom(.5); if (e.target.id === 'zo') zoom(-.5);
     if (e.target.id === 'bmPg') { const l = bmsAll(); const w = secOfPage(p); l.unshift({ id: 'b' + Date.now(), st: p, text: `통계 ${p}쪽 · ${w?.s?.title || w?.c.title || ''}`, at: Date.now() }); store.set('bms', l); snd('pop'); toast('🔖 통계 쪽을 책갈피했습니다.'); }
   };
-  v.onchange = e => { if (e.target.id === 'jump' && +e.target.value) go('st/page/' + Math.max(1, Math.min(ST.total, +e.target.value))); };
+  const jump = el => { if (+el.value) go('st/page/' + Math.max(1, Math.min(ST.total, Math.round(+el.value)))); };
+  v.onchange = e => { if (e.target.id === 'jump') jump(e.target); };
+  onEnter(v, t => t.id === 'jump', jump);
   pv.addEventListener('dblclick', () => zoom(z > 1 ? -2 : 1));
-  let sx = 0; pv.addEventListener('touchstart', e => sx = e.touches[0].clientX, { passive: true });
-  pv.addEventListener('touchend', e => { if (z > 1) return; const dx = e.changedTouches[0].clientX - sx; if (Math.abs(dx) > 70) { const t = dx < 0 ? next : prev; t && (snd('page'), go('st/page/' + t)); } });
+  // 좌우로 밀어 쪽 넘기기 (위아래로 훑을 때는 넘기지 않음)
+  let sx = 0, sy = 0; pv.addEventListener('touchstart', e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+  pv.addEventListener('touchend', e => { if (z > 1 || e.touches.length) return; const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) { const t = dx < 0 ? next : prev; t && (snd('page'), go('st/page/' + t)); } });
 }
 
 function stCards(v) {

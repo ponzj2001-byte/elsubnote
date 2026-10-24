@@ -11,8 +11,9 @@ function streak() {
   while (minsOn(todayKey(d)) > 0) { n++; d.setDate(d.getDate() - 1); }
   return n;
 }
+const dayOf = dk => { const [y, m, d] = dk.split('-').map(Number); return new Date(y, m - 1, d); };   // 'YYYY-MM-DD' → 이 기기 시간대의 그날
 function dayTodos(dk) {
-  const p = plan()[dk] || {}, wd = new Date(dk).getDay();
+  const p = plan()[dk] || {}, wd = dayOf(dk).getDay();
   const reps = store.get('reps', []).filter(r => dk >= r.from && (r.kind === 'daily' || (r.kind === 'weekly' && r.wd === wd)))
     .map(r => ({ id: r.id, t: r.t, c: r.c, rep: r.kind, done: !!(p.repDone || {})[r.id], link: r.link }));
   return [...(p.todos || []), ...reps];
@@ -58,8 +59,8 @@ function myPlan(el, ym) {
 }
 
 function daySheet(dk, refresh) {
-  const d = new Date(dk), P = plan(), p = P[dk] || {};
-  const draw = () => {
+  const d = dayOf(dk);
+  const draw = (refocus) => {
     const td = dayTodos(dk), pp = plan()[dk] || {};
     sheet(`<div class="h1" style="font-size:1.2rem">${d.getMonth() + 1}월 ${d.getDate()}일 (${WD[d.getDay()]})</div>
       <div class="small">공부 기록 ${fmtMin(minsOn(dk))}${pp.goalMin ? ` · 목표 ${fmtMin(+pp.goalMin)}` : ''}</div>
@@ -90,13 +91,7 @@ function daySheet(dk, refresh) {
           else save(x => x.todos = (x.todos || []).filter(t => t.id !== row.dataset.id));
           snd('tap'); return draw();
         }
-        if (e.target.id === 'tdAdd') {
-          const t = $('#tdIn', b).value.trim(); if (!t) return;
-          const rep = $('#tdRep', b).value, link = $('#tdLink', b).value, id = 't' + Date.now().toString(36);
-          if (rep) { const r = store.get('reps', []); r.push({ id, t, c: col, kind: rep, wd: d.getDay(), from: dk, link }); store.set('reps', r); }
-          else save(x => (x.todos = x.todos || []).push({ id, t, c: col, done: false, link }));
-          snd('pop'); return draw();
-        }
+        if (e.target.id === 'tdAdd') return addTodo(false);
         if (e.target.id === 'carry') {
           const nx = new Date(d); nx.setDate(nx.getDate() + 1); const nk = todayKey(nx); const all = plan();
           const left = (all[dk]?.todos || []).filter(t => !t.done); if (!left.length) return toast('넘길 할 일이 없습니다.');
@@ -105,8 +100,17 @@ function daySheet(dk, refresh) {
         }
         if (e.target.id === 'close') { closeSheet(); refresh(); }
       };
-      b.onkeydown = e => { if (e.key === 'Enter' && e.target.id === 'tdIn') $('#tdAdd', b).click(); };
+      // 할 일 넣기 (＋ 또는 Enter). Enter로 넣으면 입력 칸에 그대로 머물러 이어서 쓸 수 있다
+      function addTodo(keep) {
+        const t = $('#tdIn', b).value.trim(); if (!t) return;
+        const rep = $('#tdRep', b).value, link = $('#tdLink', b).value, id = 't' + Date.now().toString(36);
+        if (rep) { const r = store.get('reps', []); r.push({ id, t, c: col, kind: rep, wd: d.getDay(), from: dk, link }); store.set('reps', r); }
+        else save(x => (x.todos = x.todos || []).push({ id, t, c: col, done: false, link }));
+        snd('pop'); draw(keep);
+      }
+      onEnter($('#tdIn', b), () => true, () => addTodo(true));     // 입력 칸은 그릴 때마다 새로 만들어지므로 그때마다 연결
       b.oninput = e => { if (e.target.id === 'dMemo') save(x => x.memo = e.target.value); if (e.target.id === 'gMin') save(x => x.goalMin = e.target.value); };
+      if (refocus) $('#tdIn', b)?.focus();
     });
     $('#sheet').onclick = e => { if (e.target.id === 'sheet') { closeSheet(); refresh(); } };
   };
@@ -135,6 +139,28 @@ function lunarText(d) {
 }
 let tmTick = null;
 function elapsed(t) { return t.acc + (t.run ? Date.now() - t.at : 0); }
+function tmTarget(t) { return t.mode === 'pomo' ? (t.phase === 'f' ? S.pomoF : S.pomoB) * 60000 : t.mode === 'essay' ? S.essayMin * 60000 : t.target; }
+// 타이머 끝내기: 기록은 정한 시간까지만 (화면을 벗어난 사이 시간이 지나도 넘친 시간은 넣지 않음)
+function tmFinish(t2, auto) {
+  const used = t2.mode === 'sw' ? elapsed(t2) : Math.min(elapsed(t2), tmTarget(t2)), min = Math.round(used / 60000);
+  if (min >= 1 && !(t2.mode === 'pomo' && t2.phase === 'b')) {
+    const L = tlog(), st = new Date((t2.run ? t2.at : Date.now()) - t2.acc);
+    L.push({ id: 'l' + Date.now(), d: todayKey(), s: `${pad(st.getHours())}:${pad(st.getMinutes())}`, min, tag: t2.tag, mode: t2.mode }); store.set('tlog', L);
+  }
+  if (auto) { snd('chime'); buzz([300, 120, 300]); toast(t2.mode === 'pomo' ? (t2.phase === 'f' ? '🍅 집중 끝! 휴식하세요.' : '☕ 휴식 끝! 다시 집중.') : '⏰ 시간이 되었습니다!', 3500); }
+  else snd('stop');
+  const nt = Object.assign(t2, { run: false, at: 0, acc: 0, warned: false });
+  if (t2.mode === 'pomo' && auto) { if (t2.phase === 'f') nt.cyc = (t2.cyc || 0) + 1; nt.phase = t2.phase === 'f' ? 'b' : 'f'; nt.run = true; nt.at = Date.now(); }
+  tmSave(nt);
+}
+// 다른 화면을 보고 있어도 카운트다운·뽀모도로·서술형 시간이 끝나면 알리고 기록한다
+setInterval(() => {
+  if (document.getElementById('tmBig')) return;          // 타이머 화면은 화면 쪽에서 처리
+  const t = TM(); if (!t.run || t.mode === 'sw') return;
+  const left = tmTarget(t) - elapsed(t);
+  if (t.mode === 'essay' && left <= 300000 && left > 0 && !t.warned) { t.warned = true; tmSave(t); snd('chime'); buzz([200, 100, 200]); toast('⏰ 서술형 남은 시간 5분!'); }
+  if (left <= 0) tmFinish(t, true);
+}, 1000);
 
 function myTimer(el) {
   const t = TM();
@@ -176,7 +202,7 @@ function myTimer(el) {
     let shown = e, p = 0, md = MODES[t2.mode][0], sub = t2.tag || '';
     if (t2.mode === 'sw') { p = (e / 1000 % 60) / 60; }
     else {
-      const target = t2.mode === 'pomo' ? (t2.phase === 'f' ? S.pomoF : S.pomoB) * 60000 : t2.mode === 'essay' ? S.essayMin * 60000 : t2.target;
+      const target = tmTarget(t2);
       shown = Math.max(0, target - e); p = Math.min(1, e / target);
       if (t2.mode === 'pomo') md = t2.phase === 'f' ? '🍅 집중' : '☕ 휴식';
       if (t2.mode === 'essay' && t2.run && shown <= 300000 && !t2.warned) { t2.warned = true; tmSave(t2); snd('chime'); buzz([200, 100, 200]); toast('⏰ 서술형 남은 시간 5분!'); }
@@ -189,18 +215,7 @@ function myTimer(el) {
     ring.classList.toggle('run', t2.run);
     $('#tmGo').textContent = t2.run ? '⏸ 일시정지' : e ? '▶ 계속' : '▶ 시작';
   }
-  function finish(t2, auto) {
-    const min = Math.round(elapsed(t2) / 60000);
-    if (min >= 1 && !(t2.mode === 'pomo' && t2.phase === 'b')) {
-      const L = tlog(); const st = new Date(Date.now() - elapsed(t2));
-      L.push({ id: 'l' + Date.now(), d: todayKey(), s: `${pad(st.getHours())}:${pad(st.getMinutes())}`, min, tag: t2.tag, mode: t2.mode }); store.set('tlog', L);
-    }
-    if (auto) { snd('chime'); buzz([300, 120, 300]); toast(t2.mode === 'pomo' ? (t2.phase === 'f' ? '🍅 집중 끝! 휴식하세요.' : '☕ 휴식 끝! 다시 집중.') : '⏰ 시간이 되었습니다!', 3500); }
-    else snd('stop');
-    const nt = Object.assign(t2, { run: false, at: 0, acc: 0, warned: false });
-    if (t2.mode === 'pomo' && auto) { if (t2.phase === 'f') nt.cyc = (t2.cyc || 0) + 1; nt.phase = t2.phase === 'f' ? 'b' : 'f'; nt.run = true; nt.at = Date.now(); }
-    tmSave(nt); drawLogs(); drawSet(); $('#todayM').textContent = fmtMin(minsOn(todayKey()));
-  }
+  function finish(t2, auto) { tmFinish(t2, auto); drawLogs(); drawSet(); $('#todayM').textContent = fmtMin(minsOn(todayKey())); }
   el.onclick = e => {
     const t2 = TM();
     const md = e.target.closest('[data-md]'); if (md) { if (t2.run) return toast('진행 중에는 바꿀 수 없습니다. 먼저 끝내세요.'); tmSave(Object.assign(t2, { mode: md.dataset.md, acc: 0, phase: 'f' })); snd('tap'); return myTimer(el); }
@@ -218,7 +233,8 @@ function myTimer(el) {
 function weekMins() { return Array.from({ length: 7 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - 6 + i); return minsOn(todayKey(d)); }); }
 
 // ---------- 모아 보기 ----------
-function myMarks(el) {
+function myMarks(el, pick) {
+  if (['bm', 'hl', 'memo', 'trash'].includes(pick)) store.set('marksTab', pick);     // 홈의 ‘책갈피’·‘내 메모’에서 바로 그 목록으로
   const kind = store.get('marksTab', 'bm');
   const bms = bmsAll(), mk = marksAll(), ms = memosAll(), tr = store.get('memoTrash', []);
   const tabs = [['bm', `🔖 책갈피 ${bms.length}`], ['hl', `🖍 형광펜 ${mk.length}`], ['memo', `📝 메모 ${ms.length}`], ['trash', `🗑 ${tr.length}`]];
@@ -234,7 +250,11 @@ function myMarks(el) {
   el.onclick = e => {
     const k = e.target.closest('[data-k]'); if (k) { store.set('marksTab', k.dataset.k); snd('tap'); return myMarks(el); }
     const it = e.target.closest('.mItem'); if (!it) return; const x = items[+it.dataset.i];
-    if (x.restore) { const t = store.get('memoTrash', []), m = t.find(y => y.id === x.restore); store.set('memoTrash', t.filter(y => y.id !== x.restore)); delete m.delAt; store.set('memos', [...memosAll(), m]); snd('pop'); toast('메모를 복구했습니다.'); return myMarks(el); }
+    if (x.restore) {
+      const t = store.get('memoTrash', []), m = t.find(y => y.id === x.restore); if (!m) return myMarks(el);
+      store.set('memoTrash', t.filter(y => y.id !== x.restore)); delete m.delAt;
+      store.set('memos', [...memosAll().filter(y => y.id !== m.id), m]); snd('pop'); toast('메모를 복구했습니다.'); return myMarks(el);
+    }
     go(x.go);
   };
   el.oninput = e => { if (e.target.id !== 'mf') return; const q = e.target.value.trim(); $$('#ml .mItem').forEach(r => r.style.display = !q || r.textContent.includes(q) || choseong(r.textContent).includes(q) ? '' : 'none'); };
@@ -250,7 +270,7 @@ function myRec(el) {
   <div class="h2">인출 정답률</div><div class="stat3"><div><b>${srs.length}</b><span>풀어 본 문항</span></div><div><b>${tries ? Math.round(oks / tries * 100) : 0}%</b><span>정답률 (${tries}번)</span></div><div><b>🔥${store.get('qbest', 0)}</b><span>최고 콤보</span></div></div>
   <div class="h2">공부 시간</div><div class="stat3"><div><b>${fmtMin(minsOn(todayKey()))}</b><span>오늘</span></div><div><b>${fmtMin(weekMins().reduce((a, b) => a + b, 0))}</b><span>최근 7일</span></div><div><b>${fmtMin(tlog().reduce((a, x) => a + x.min, 0))}</b><span>전체</span></div></div>
   <div class="h2">백업 · 기기 옮기기</div>
-  <div class="card"><div class="small">메모·형광펜·책갈피·일정·타이머·퀴즈 기록은 <b>이 기기에만</b> 저장됩니다. 폰↔태블릿, 새 폰으로 옮길 때는 백업 파일을 내보내고 다른 기기에서 불러오세요. 백업 파일은 다른 사람에게 보내지 마세요.</div>
+  <div class="card"><div class="small">메모·형광펜·책갈피·일정·타이머·퀴즈 기록은 <b>이 기기에만</b> 저장됩니다. 폰↔태블릿, 새 폰으로 옮길 때는 백업 파일을 내보내고 다른 기기에서 불러오세요. 불러오면 그 기기의 기록과 <b>합쳐지며</b> 지워지지 않습니다. 아이폰·아이패드는 내보낼 때 뜨는 공유 창에서 ‘파일에 저장’을 고르세요. 백업 파일은 다른 사람에게 보내지 마세요.</div>
     <div class="small" style="margin:6px 0">마지막 백업: ${lb ? new Date(lb).toLocaleString('ko-KR') : '없음'}</div>
     <div class="row"><button class="btn" id="bk">⬇ 백업 내보내기</button><label class="btn ghost">⬆ 불러오기<input type="file" accept=".json,application/json" id="bkIn" hidden></label></div></div>`;
   el.onclick = e => { if (e.target.id === 'bk') exportBackup(); };

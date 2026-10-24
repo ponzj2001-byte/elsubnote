@@ -37,7 +37,7 @@ const DEF = {
   qShuffle: false, qHints: true, qEssay: 'some', qSize: '20', qTypes: null,
   pomoF: 25, pomoB: 5, essayMin: 15, start: 'home', exam: '', examName: '1차 시험',
   memoColors: ['#dcfce7', '#ede9fe', '#e0f2fe', '#fef9c3', '#fce7f3', '#ffedd5', '#ccfbf1', '#e5e7eb'],
-  pin: '', lockMin: 0, backupDays: 30
+  pin: '', pinLen: 0, lockMin: 0, backupDays: 30
 };
 let S = Object.assign({}, DEF, store.get('settings', {}));
 function saveSet() { store.set('settings', S); applySet(); }
@@ -170,14 +170,18 @@ function snippet(text, q, n = 60) {
 }
 
 // ---------- 화면 이동 ----------
-const R = { routes: {}, cur: '' };
+const R = { routes: {}, cur: '', offs: [] };
 function route(name, fn) { R.routes[name] = fn; }
-function go(hash) { if (location.hash === '#' + hash) render(); else location.hash = hash; }
+const dec = s => { try { return decodeURIComponent(s); } catch (e) { return s; } };
+const hashParts = () => location.hash.slice(1).split('/').map(dec);
+function go(hash) { if (hashParts().join('/') === hash) render(); else location.hash = hash; }
+// 화면을 떠날 때 할 일(스크롤 감시 끄기·읽어주기 멈추기 등)
+function onLeave(fn) { R.offs.push(fn); }
 function render() {
-  const h = decodeURIComponent(location.hash.slice(1)) || 'home';
-  const [name, ...args] = h.split('/');
+  R.offs.splice(0).forEach(f => { try { f(); } catch (e) { } });
+  const parts = hashParts(), [name, ...args] = parts[0] ? parts : ['home'], h = parts.join('/') || 'home';
   const fn = R.routes[name] || R.routes.home;
-  closeSheet(); hideSel();
+  closeSheet(); hideSel(); document.body.classList.remove('hideKw');
   // 화면마다 새 상자로 바꿔 이전 화면의 이벤트가 남지 않게 한다
   const old = $('#view'), v = old.cloneNode(false); v.className = ''; old.replaceWith(v);
   document.body.classList.toggle('sub', args.length > 0 || ['search', 'settings', 'hub', 'lock', 'guide'].includes(name));
@@ -196,21 +200,75 @@ function moveInk() {
 }
 function hideSel() { const b = $('#selBar'); if (b) b.hidden = true; }
 
+// 한글 입력 중 Enter: 글자를 조합하는 동안 누른 Enter는 조합이 끝난 뒤 한 번만 처리한다 (마지막 글자 겹침·두 번 실행 방지)
+function onEnter(root, test, fn) {
+  let pend = null, t;
+  root.addEventListener('keydown', e => {
+    if ((e.key !== 'Enter' && e.keyCode !== 13) || !test(e.target)) return;
+    if (e.isComposing || e.keyCode === 229) { pend = e.target; return; }
+    pend = null; clearTimeout(t); e.preventDefault(); fn(e.target);
+  });
+  root.addEventListener('compositionend', e => { if (pend !== e.target) return; pend = null; clearTimeout(t); t = setTimeout(() => fn(e.target), 80); });
+}
+
 // ---------- 백업 (이 기기 안의 파일로만) ----------
-function exportBackup() {
+async function exportBackup() {
   const data = {}; store.keys().filter(k => !PRIVATE_KEYS.includes(k)).forEach(k => data[k] = store.get(k));
   const blob = new Blob([JSON.stringify({ app: 'el서브노트', v: 1, at: new Date().toISOString(), data }, null, 1)], { type: 'application/json' });
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `el서브노트_백업_${todayKey()}.json`; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  if (!(await window.saveFile(`el서브노트_백업_${todayKey()}.json`, blob))) return;
   store.set('lastBackup', Date.now()); toast('백업 파일을 이 기기에 저장했습니다. 다른 사람에게 보내지 마세요.', 3200);
+}
+// 불러오기는 덮어쓰지 않고 합친다: 폰과 태블릿에서 따로 쓴 메모·일정·기록이 모두 남는다
+const newer = (a, b) => ((b && (b.upd || b.at)) || 0) > ((a && (a.upd || a.at)) || 0) ? b : a;
+const joinText = (a, b) => !a ? b || '' : !b || a.includes(b) ? a : b.includes(a) ? b : a + '\n' + b;
+function mergeKey(k, cur, inc) {
+  if (cur == null) return inc;
+  if (inc == null) return cur;
+  if (Array.isArray(cur) && Array.isArray(inc)) {
+    if (!cur.concat(inc).every(x => x && x.id != null)) return cur;
+    const by = new Map(cur.map(x => [x.id, x]));
+    inc.forEach(x => by.set(x.id, by.has(x.id) ? newer(by.get(x.id), x) : x));
+    const out = [...by.values()];
+    return ['bms', 'memoTrash'].includes(k) ? out.sort((a, b) => (b.at || 0) - (a.at || 0)) : out;
+  }
+  if (typeof cur !== 'object' || typeof inc !== 'object') return k === 'qbest' ? Math.max(+cur || 0, +inc || 0) : cur;
+  switch (k) {
+    case 'settings': return cur.exam ? cur : Object.assign({}, cur, { exam: inc.exam || '', examName: inc.examName || cur.examName });
+    case 'pos': case 'qcur': case 'timer': return k === 'timer' ? cur : newer(cur, inc);
+    case 'plan': {
+      const o = Object.assign({}, inc, cur);
+      Object.keys(inc).forEach(d => {
+        if (!cur[d]) return;
+        const a = cur[d], b = inc[d];
+        o[d] = Object.assign({}, b, a, {
+          todos: mergeKey('todos', a.todos || [], b.todos || []).map(t => (b.todos || []).some(x => x.id === t.id && x.done) ? Object.assign({}, t, { done: true }) : t),
+          memo: joinText(a.memo, b.memo), goalMin: a.goalMin || b.goalMin || '',
+          repDone: Object.assign({}, b.repDone, Object.fromEntries(Object.entries(a.repDone || {}).filter(([, v]) => v)))
+        });
+      });
+      return o;
+    }
+    case 'monthGoal': {
+      const o = Object.assign({}, inc, cur);
+      Object.keys(inc).forEach(m => { if (cur[m]) o[m] = { goal: joinText(cur[m].goal, inc[m].goal), review: joinText(cur[m].review, inc[m].review) }; });
+      return o;
+    }
+    case 'srs': { const o = Object.assign({}, inc, cur); Object.keys(inc).forEach(id => { if (cur[id] && (inc[id].n || 0) > (cur[id].n || 0)) o[id] = inc[id]; }); return o; }
+    case 'read': { const o = Object.assign({}, inc, cur); Object.keys(inc).forEach(n => { if (cur[n]) o[n] = Object.assign({}, inc[n], cur[n]); }); return o; }
+    case 'prioDone': { const o = Object.assign({}, inc, cur); Object.keys(inc).forEach(n => { o[n] = !!(cur[n] || inc[n]); }); return o; }
+    case 'qsets': { const o = Object.assign({}, inc, cur); Object.keys(inc).forEach(s => { if (cur[s]) o[s] = newer(cur[s], inc[s]); }); return o; }
+    default: return Object.assign({}, inc, cur);
+  }
 }
 function importBackup(file) {
   const r = new FileReader();
   r.onload = () => {
     try {
-      const j = JSON.parse(r.result); if (j.app !== 'el서브노트') throw 0;
-      Object.entries(j.data).filter(([k]) => !PRIVATE_KEYS.includes(k)).forEach(([k, v]) => store.set(k, v));
-      S = Object.assign({}, DEF, store.get('settings', {})); applySet(); toast('백업을 불러왔습니다.'); render();
+      const j = JSON.parse(r.result); if (j.app !== 'el서브노트' || !j.data) throw 0;
+      const before = memosAll().length;
+      Object.entries(j.data).filter(([k]) => !PRIVATE_KEYS.includes(k) && k !== 'lastBackup').forEach(([k, v]) => store.set(k, mergeKey(k, store.get(k), v)));
+      S = Object.assign({}, DEF, store.get('settings', {})); applySet();
+      toast(`백업을 합쳐 불러왔습니다. (메모 ${before}장 → ${memosAll().length}장, 이 기기의 기록은 그대로)`, 3600); render();
     } catch (e) { toast('el서브노트 백업 파일이 아닙니다.'); }
   };
   r.readAsText(file);

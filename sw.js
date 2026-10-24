@@ -1,6 +1,6 @@
 // 오프라인 저장. 앱 파일은 네트워크 우선(새 버전 바로 반영), 암호화된 내용(c/)은 보관본 우선(한 번 받으면 다시 안 받음).
 // 사용자 입력(메모·일정 등)은 브라우저 저장소에 있으므로 여기서 건드리지 않는다. 내용을 바꾸면 DATA 이름을 올린다.
-const SHELL = 'elsn-shell-a90fd15b';
+const SHELL = 'elsn-shell-e5d21ee3';
 const DATA = 'elsn-data-202610240633';
 const FILES = ['./', 'index.html', 'config.js', 'manifest.webmanifest', 'css/app.css', 'icons/icon-192.png', 'icons/icon-512.png',
   'js/boot.js', 'js/core.js', 'js/reader.js', 'js/stats.js', 'js/quiz.js', 'js/study.js', 'js/guide.js', 'js/main.js'];
@@ -32,6 +32,6 @@ self.addEventListener('fetch', e => {
     })());
     return;
   }
-  e.respondWith(fetch(req, { cache: 'no-cache' }).then(r => { const c = r.clone(); caches.open(SHELL).then(x => x.put(req, c)); return r; })
+  e.respondWith(fetch(req, { cache: 'no-cache' }).then(r => { if (r.ok) { const c = r.clone(); caches.open(SHELL).then(x => x.put(req, c)); } return r; })
     .catch(() => caches.match(req, { ignoreSearch: true })));
 });

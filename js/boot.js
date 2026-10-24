@@ -41,7 +41,9 @@
   // ---------- 서버 확인 ----------
   async function ask(action, code) {
     if (!CFG.licenseUrl) throw new Error('nourl');
-    const body = JSON.stringify({ action, code, device: await deviceId(), kind: deviceKind(), model: deviceModel(), ver: CFG.ver || '' });
+    // 기기 종류는 처음 등록한 값을 계속 쓴다 (폴더블 폰을 펼쳤다 접었다 해도 같은 자리로 확인)
+    const kind = (ls.get(LK) || {}).kind || deviceKind();
+    const body = JSON.stringify({ action, code, device: await deviceId(), kind, model: deviceModel(), ver: CFG.ver || '' });
     const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 12000);
     try {
       const r = await fetch(CFG.licenseUrl, { method: 'POST', body, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, signal: ctl.signal, redirect: 'follow' });
@@ -121,28 +123,43 @@
     return el;
   }
   function splash(msg) { shell(`<div class="small">${msg}</div><div class="spin"></div>`); }
-  function codeScreen(msg) {
+  // 접속코드 정리: 'el-ab12 cd34', 'AB12CD34'처럼 넣어도 EL-AB12-CD34로 맞춘다
+  function codeOf(raw) {
+    const v = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const body = v.length === 10 && v.startsWith('EL') ? v.slice(2) : v.length === 8 ? v : '';
+    return body ? `EL-${body.slice(0, 4)}-${body.slice(4)}` : '';
+  }
+  // 입력하는 동안: 대문자로 바꾸고 'EL-' 뒤에 4자리마다 '-'를 넣는다 (한 글자씩 쳐도, 붙여 넣어도 같은 결과)
+  function codeTyping(raw) {
+    const v = String(raw).toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!v.startsWith('EL')) return v.slice(0, 8);
+    const b = v.slice(2, 10), dash = /-\s*$/.test(raw);
+    return 'EL' + (b || dash ? '-' : '') + b.slice(0, 4) + (b.length > 4 || (b.length === 4 && dash) ? '-' : '') + b.slice(4);
+  }
+  function codeScreen(msg, typed) {
     const L = ls.get(LK) || {};
+    const val = String(typed ?? L.code ?? '').replace(/[^A-Za-z0-9-]/g, '');
     const el = shell(`<div class="small">받으신 <b>접속코드</b>를 입력하세요.<br>처음 입력한 날부터 <b>15개월</b> 동안 쓸 수 있습니다.</div>
       ${msg ? `<div class="bootMsg">${msg}</div>` : ''}
-      <div class="codeIn"><input id="bcode" placeholder="EL-0000-0000" maxlength="12" autocomplete="off" autocapitalize="characters" value="${L.code || ''}"></div>
+      <div class="codeIn"><input id="bcode" placeholder="EL-0000-0000" maxlength="20" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="characters" enterkeyhint="go" value="${val}"></div>
       <button class="btn" id="bgo">확인</button>
       <div class="tiny" style="max-width:330px;line-height:1.6">• 확인에는 인터넷이 필요합니다. 접속코드와 기기 식별값·기기 종류만 확인용으로 전송되며, 메모·일정·기록은 전송되지 않습니다.<br>
       • <b>앱을 먼저 홈 화면에 설치한 뒤, 설치된 앱에서</b> 코드를 넣으세요. 브라우저에서 넣고 나중에 설치하면 새 기기로 계산될 수 있습니다.<br>
       • 폰 1대·태블릿 1대까지 쓸 수 있고, 기기 교체는 합쳐서 1회만 됩니다. 이 앱은 받은 분 본인만 쓸 수 있습니다.</div>`);
     const inp = el.querySelector('#bcode');
-    inp.oninput = () => { let v = inp.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); if (v.startsWith('EL')) v = v.slice(2); v = v.slice(0, 8); inp.value = 'EL-' + v.slice(0, 4) + (v.length > 4 ? '-' + v.slice(4) : ''); };
+    inp.oninput = () => { const v = codeTyping(inp.value); if (v !== inp.value) inp.value = v; };
+    inp.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); el.querySelector('#bgo').click(); } };
     el.querySelector('#bgo').onclick = async () => {
-      const code = inp.value.trim();
-      if (!/^EL-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code)) return codeScreen(WHY.bad);
+      const code = codeOf(inp.value);
+      if (!code) return codeScreen(WHY.bad, inp.value);
       splash('접속코드를 확인하는 중…');
       try {
         const r = await ask('activate', code);
-        if (!r.ok) { if (r.why === 'expired') ls.set(LK, { code, expires: r.expires, first: r.first }); return codeScreen(WHY[r.why] || WHY.network); }
+        if (!r.ok) { if (r.why === 'expired') ls.set(LK, Object.assign(ls.get(LK) || {}, { code, expires: r.expires, first: r.first })); return codeScreen(WHY[r.why] || WHY.network, code); }
         KEY = await saveKey(r.key);
         ls.set(LK, { code, kind: r.kind, first: r.first, expires: r.expires, lastCheck: r.now, lastSeen: Date.now(), activatedAt: Date.now() });
         await loadApp();
-      } catch (e) { codeScreen(WHY[e.message] || WHY.network); }
+      } catch (e) { codeScreen(WHY[e.message] || WHY.network, code); }
     };
   }
   function lockedScreen(reason) {
@@ -150,15 +167,30 @@
     const el = shell(`<div class="bootMsg">${WHY[reason] || WHY.network}${reason === 'expired' && L.expires ? `<br><b>사용 기간: ${L.first || ''} ~ ${L.expires}</b>` : ''}</div>
       ${reason === 'offline' || reason === 'network' || reason === 'clock' ? '<button class="btn" id="bre">다시 확인</button>' : '<button class="btn ghost" id="bnew">다른 접속코드 입력</button>'}
       <button class="btn ghost" id="bbk">⬇ 내 메모·일정 백업 내보내기</button>
-      <div class="tiny" style="max-width:320px">서브노트·통계 내용은 이 기기에서 지워졌거나 잠겼습니다. 내 메모·일정·기록은 이 기기에 남아 있어 백업으로 내보낼 수 있습니다.</div>`);
+      <div class="tiny" style="max-width:320px">${reason === 'offline' || reason === 'network' || reason === 'clock'
+        ? '서브노트·통계 내용과 내 메모·일정·기록은 이 기기에 그대로 있습니다. 확인이 끝나면 바로 다시 열립니다.'
+        : '서브노트·통계 내용은 이 기기에서 지워졌거나 잠겼습니다. 내 메모·일정·기록은 이 기기에 남아 있어 백업으로 내보낼 수 있습니다.'}</div>`);
     el.querySelector('#bre') && (el.querySelector('#bre').onclick = () => start());
     el.querySelector('#bnew') && (el.querySelector('#bnew').onclick = () => codeScreen());
     el.querySelector('#bbk').onclick = () => {
       const data = {}; Object.keys(localStorage).filter(k => k.startsWith('elsn.v1.') && k !== LK && k !== DK).forEach(k => { try { data[k.slice(8)] = JSON.parse(localStorage.getItem(k)); } catch (e) { } });
-      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'el서브노트', v: 1, at: new Date().toISOString(), data })], { type: 'application/json' }));
-      a.download = 'el서브노트_백업.json'; a.click();
+      window.saveFile('el서브노트_백업.json', new Blob([JSON.stringify({ app: 'el서브노트', v: 1, at: new Date().toISOString(), data })], { type: 'application/json' }));
     };
   }
+  // 파일 저장: 아이폰·아이패드는 공유 창(‘파일에 저장’), 그 밖의 기기는 다운로드 폴더로
+  window.saveFile = async function (name, blob) {
+    const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+    if (ios && navigator.canShare) {
+      try {
+        const f = new File([blob], name, { type: blob.type });
+        if (navigator.canShare({ files: [f] })) { await navigator.share({ files: [f], title: name }); return true; }
+      } catch (e) { if (e.name === 'AbortError') return false; }
+    }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    return true;
+  };
 
   // ---------- 확인 ----------
   async function verify(blocking) {
@@ -183,14 +215,21 @@
     if (!window.crypto?.subtle || !window.DecompressionStream || !window.indexedDB) {
       return shell(`<div class="bootMsg">이 브라우저에서는 열 수 없습니다. 갤럭시는 크롬·삼성 인터넷 최신판, 아이폰·아이패드는 iOS 16.4 이상의 사파리에서 열어 주세요.</div>`);
     }
-    const L = ls.get(LK);
+    let L = ls.get(LK);
     KEY = await kget('content');
     if (!L || !L.code || (!KEY && !L.locked)) return codeScreen();
     if (L.locked && L.locked !== 'offline' && L.locked !== 'network') return lockedScreen(L.locked);
     const now = Date.now();
-    if (L.lastSeen && now < L.lastSeen - ROLLBACK) return lockedScreen('clock');
+    let checked = false;
+    if (L.lastSeen && now < L.lastSeen - ROLLBACK) {
+      // 시계가 뒤로 갔다: 인터넷이 되면 서버에서 다시 확인하고 열어 준다 (시계가 잠깐 앞서 있다가 바로잡힌 경우). 안 되면 잠금
+      const ok = await verify(true);
+      if (ok === false) return;
+      if (ok === null) return lockedScreen('clock');
+      checked = true; L = ls.get(LK); KEY = await kget('content');
+    }
     if (L.expires && new Date(L.expires + 'T23:59:59+09:00').getTime() < now) { await wipe('expired'); return lockedScreen('expired'); }
-    const stale = !L.lastCheck || now - L.lastCheck > GRACE || !KEY;
+    const stale = !checked && (!L.lastCheck || now - L.lastCheck > GRACE || !KEY);
     if (stale) {
       const ok = await verify(true);
       if (ok === false) return;
@@ -198,7 +237,7 @@
       KEY = await kget('content');
     } else {
       L.lastSeen = Math.max(L.lastSeen || 0, now); ls.set(LK, L);
-      if (navigator.onLine) verify(false);         // 연결되어 있으면 뒤에서 조용히 확인
+      if (navigator.onLine && !checked) verify(false);         // 연결되어 있으면 뒤에서 조용히 확인
     }
     try { await loadApp(); } catch (e) { console.error(e); lockedScreen('network'); }
   }

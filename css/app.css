@@ -82,6 +82,7 @@ body[data-theme=dark] .btn{color:#111}
 .sheetBox{width:100%;max-width:640px;max-height:86vh;overflow:auto;background:var(--card);border-radius:22px 22px 0 0;padding:8px 16px calc(18px + var(--sab));animation:up .3s cubic-bezier(.2,1.2,.4,1)}
 @keyframes up{from{transform:translateY(60%)}}
 .grab{width:42px;height:5px;border-radius:3px;background:var(--line);margin:4px auto 10px}
+.sheetBox select{max-width:100%;text-overflow:ellipsis}
 
 /* ---------- 홈 ---------- */
 .hero{position:relative;overflow:hidden;border-radius:24px;padding:18px 18px 16px;color:#fff;margin-top:6px;
@@ -318,6 +319,7 @@ mark.ul{background:none;text-decoration:underline;text-decoration-color:var(--ro
 .face{grid-area:1/1;backface-visibility:hidden;-webkit-backface-visibility:hidden;border-radius:24px;padding:18px 16px 16px;min-height:340px;
   box-shadow:0 14px 34px rgba(49,46,129,.18);border:1px solid var(--line);position:relative;overflow:hidden}
 .front{background:radial-gradient(circle at 100% 0,color-mix(in srgb,var(--qc) 16%,transparent),transparent 55%),var(--card)}
+.coin:not(.flip) .back,.coin.flip .front{pointer-events:none}   /* 보이지 않는 면은 눌리지 않게 (아이폰 사파리 대비) */
 .back{transform:rotateY(180deg);background:radial-gradient(circle at 0 0,color-mix(in srgb,var(--rc,#16a34a) 18%,transparent),transparent 60%),var(--card)}
 .face::before{content:"";position:absolute;inset:7px;border-radius:19px;border:2px dashed color-mix(in srgb,var(--qc) 30%,transparent);pointer-events:none}
 .qType{display:inline-flex;align-items:center;gap:6px;font-size:.78rem;font-weight:900;color:#fff;background:var(--qc);padding:4px 12px;border-radius:99px}

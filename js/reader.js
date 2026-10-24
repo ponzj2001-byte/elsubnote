@@ -106,21 +106,26 @@ function paintPdfHl(el, b) {
 }
 function paintBlock(el) {
   const id = el.dataset.id, d = BLOCKS[id]; if (!d) return;
+  // 같은 상자를 그대로 두고 속만 바꾼다 (위치 안내·선택 도구가 들고 있는 상자가 끊기지 않게)
   const tmp = document.createElement('div'); tmp.innerHTML = blockHtml(d.b);
-  const fresh = tmp.querySelector('.blk'); el.replaceWith(fresh); el = fresh;
+  const fresh = tmp.querySelector('.blk'); el.className = fresh.className; el.innerHTML = fresh.innerHTML;
   paintPdfHl(el, d.b);
   marksAll().filter(m => m.block === id).forEach(m => wrapRange(el, m.s, m.e, m.kind));
   if (bmsAll().some(x => x.block === id)) el.insertAdjacentHTML('beforeend', '<span class="bmFlag">🔖</span>');
   return el;
 }
+// 고른 범위 → 문단 글자 위치. 문단 전체를 고른 경우(경계가 글자가 아닌 상자에 걸린 경우)도 계산한다
 function offsetsOf(el, range) {
-  let s = -1, e = -1, pos = 0;
-  for (const tn of textNodes(el)) {
-    if (tn === range.startContainer) s = pos + range.startOffset;
-    if (tn === range.endContainer) e = pos + range.endOffset;
-    pos += tn.nodeValue.length;
-  }
-  return s >= 0 && e > s ? [s, e] : null;
+  const at = (node, off) => {
+    let pos = 0; const p = document.createRange(); p.setStart(node, off);
+    for (const tn of textNodes(el)) {
+      if (tn === node) return pos + off;
+      if (p.comparePoint(tn, 0) >= 0) return pos;      // 이 글자 조각이 경계 뒤에서 시작
+      pos += tn.nodeValue.length;
+    }
+    return pos;
+  };
+  try { const s = at(range.startContainer, range.startOffset), e = at(range.endContainer, range.endOffset); return e > s ? [s, e] : null; } catch (err) { return null; }
 }
 
 // 글을 고르면 나타나는 도구 막대
@@ -137,9 +142,12 @@ function onSelection() {
   bar.innerHTML = ['h1', 'h2', 'h3', 'h4'].map(k => `<button class="sw" data-k="${k}" style="background:var(--${k.replace('h', 'hl')})" aria-label="형광펜"></button>`).join('') +
     `<button data-k="ul">밑줄</button><button data-k="bm">🔖</button><button data-k="memo">✎메모</button><button data-k="clr">지우기</button>`;
   bar.hidden = false;
-  const rc = r.getBoundingClientRect(), bw = bar.offsetWidth;
+  const rc = r.getBoundingClientRect(), bw = bar.offsetWidth, bh = bar.offsetHeight, tabTop = $('#tabs').getBoundingClientRect().top;
   bar.style.left = Math.max(8, Math.min(innerWidth - bw - 8, rc.left + rc.width / 2 - bw / 2)) + 'px';
-  bar.style.top = Math.max(60, rc.top - 52) + 'px';
+  // 폰의 복사·붙여넣기 메뉴는 고른 글 위쪽에 뜨므로, 도구 막대는 고른 글 아래(선택 손잡이 밑)에 둔다. 아래 자리가 없으면 위쪽 메뉴보다 더 위로
+  let top = rc.bottom + 30;
+  if (top + bh > tabTop - 6) top = rc.top - bh - 58;
+  bar.style.top = Math.max(60, Math.min(top, tabTop - bh - 6)) + 'px';
 }
 function selAction(k) {
   if (!selCtx) return;
@@ -216,7 +224,9 @@ function bindMemos(root) {
       t.value = v.slice(0, ls) + pre + v.slice(ls); t.focus(); t.selectionStart = t.selectionEnd = p + pre.length; autoSize(t); memoSave(el);
     } else if (a === 'pin') { m.pin = !m.pin; store.set('memos', list); el.classList.toggle('pin', m.pin); e.target.textContent = m.pin ? '📌 고정됨' : '📌'; snd('pop'); }
     else if (a === 'card') {
-      const cards = store.get('myCards', []); cards.push({ id: 'c' + Date.now(), q: m.title || (m.quote ? `“${m.quote}”에 대해 메모한 내용은?` : '내 메모 카드'), a: m.body, src: m.key, at: Date.now() });
+      memoSave(el); if (!t.value.trim()) return toast('메모 내용을 먼저 쓰세요. 쓴 내용이 카드의 답이 됩니다.');
+      const [nid, pg] = m.key.split('@'), place = m.where === 'st' ? `통계 ${pg}쪽` : `${NODES[nid]?.node.title || ''} ${pg}쪽`;
+      const cards = store.get('myCards', []); cards.push({ id: 'c' + Date.now(), q: m.title || (m.quote ? `“${m.quote}”에 대해 메모한 내용은?` : `${place}에 적은 메모 내용은?`), a: t.value, src: m.key, at: Date.now() });
       store.set('myCards', cards); snd('ok'); toast('🃏 내 인출 카드에 넣었습니다. (인출 › 내 카드)');
     } else if (a === 'del') {
       store.set('memos', list.filter(x => x.id !== m.id)); const tr = store.get('memoTrash', []); tr.unshift(Object.assign(m, { delAt: Date.now() })); store.set('memoTrash', tr.slice(0, 200));
@@ -306,12 +316,13 @@ route('read', (v, id, mode, arg) => {
   // 위치 안내 · 읽음 · 마지막 위치
   const bar = $('#locBar'), read = store.get('read', {});
   (read[id] ? Object.keys(read[id]) : []).forEach(si => v.querySelector(`.sec[data-si="${si}"]`)?.classList.add('read'));
-  let ticking = false, saveT;
+  let ticking = false, saveT, quiet = Date.now() + 1500;     // quiet: 앱이 스스로 옮기는 동안에는 ‘읽음’으로 치지 않는다
   const blks = $$('.blk', v);
   function onScroll() {
     if (ticking) return; ticking = true;
     requestAnimationFrame(() => {
       ticking = false;
+      if (!v.isConnected) return;                  // 이미 다른 화면
       const top = bar.getBoundingClientRect().bottom + 4;
       let lo = 0, hi = blks.length - 1;           // 화면 위쪽에 걸친 첫 문단(이분 탐색)
       while (lo < hi) { const mid = (lo + hi) >> 1; if (blks[mid].getBoundingClientRect().bottom > top) hi = mid; else lo = mid + 1; }
@@ -320,7 +331,8 @@ route('read', (v, id, mode, arg) => {
       bar.querySelector('.path').textContent = `${part.num} ${part.name} › ${node.title}${bd.sec.num ? ' › ' + bd.sec.num + ' ' + bd.sec.title : ''}`;
       bar.querySelector('.pn').textContent = `${bd.b.page}/${SN.total}`;
       $$('.side a', v).forEach(a => a.classList.toggle('on', +a.dataset.sec === bd.si));
-      $$('.sec', v).forEach(sec => {
+      if (Date.now() < quiet) quiet = Math.max(quiet, Date.now() + 300);     // 앱이 옮기는 스크롤이 끝날 때까지 기다린다
+      else $$('.sec', v).forEach(sec => {
         if (sec.getBoundingClientRect().bottom < innerHeight * .6 && !sec.classList.contains('read')) {
           sec.classList.add('read'); const r = store.get('read', {}); (r[id] = r[id] || {})[sec.dataset.si] = 1; store.set('read', r);
         }
@@ -329,14 +341,14 @@ route('read', (v, id, mode, arg) => {
     });
   }
   addEventListener('scroll', onScroll, { passive: true });
-  const off = () => { removeEventListener('scroll', onScroll); removeEventListener('hashchange', off); try { speechSynthesis.cancel(); } catch (e) { } };
-  addEventListener('hashchange', off);
+  onLeave(() => { removeEventListener('scroll', onScroll); clearTimeout(saveT); try { speechSynthesis.cancel(); } catch (e) { } });
 
   requestAnimationFrame(() => {
+    if (!v.isConnected) return;
     let target = null;
     if (mode === 'b') target = v.querySelector(`.blk[data-id="${arg}"]`);
     else if (mode === 'tag') target = $$('.ex', v).find(x => x.dataset.tags.split('|').some(t => tagKey(t) === arg))?.closest('.blk');
-    else { const p = store.get('pos'); if (p && p.node === id) target = v.querySelector(`.blk[data-id="${p.block}"]`); }
+    else { const p = store.get('pos'); if (p && p.node === id && p.block !== blks[0]?.dataset.id) target = v.querySelector(`.blk[data-id="${p.block}"]`); }
     if (target) { scrollToEl(target); if (mode) { target.classList.add('flash'); setTimeout(() => target.classList.remove('flash'), 2200); } }
     else if (mode === 'tag') toast('이 단원에는 그 기출 표기가 없습니다. 단원 처음부터 보여 드립니다.');
     onScroll();
@@ -345,7 +357,7 @@ route('read', (v, id, mode, arg) => {
   v.addEventListener('click', e => {
     const ex = e.target.closest('.ex'); if (ex) return examSheet(node, ex.dataset.tags.split('|'));
     const kw = e.target.closest('.kw'); if (kw && document.body.classList.contains('hideKw')) { kw.classList.toggle('show'); snd('tap'); return; }
-    const a = e.target.closest('.side a'); if (a) { e.preventDefault(); scrollToEl(v.querySelector(`.sec[data-si="${a.dataset.sec}"]`)); return; }
+    const a = e.target.closest('.side a'); if (a) { e.preventDefault(); quiet = Date.now() + 1200; scrollToEl(v.querySelector(`.sec[data-si="${a.dataset.sec}"]`)); return; }
     const c = e.target.closest('[data-card]'); if (c) return go('st/card/' + c.dataset.card);
     const nn = e.target.closest('[data-n]'); if (nn) { snd('page'); return go('read/' + nn.dataset.n); }
     const id2 = e.target.closest('[id]')?.id;
@@ -396,6 +408,11 @@ function tts(v, btn) {
   const text = secs.slice(i).map(s => { const c = s.cloneNode(true); c.querySelectorAll('.pens,.fig,.memoZone').forEach(x => x.remove()); return c.innerText; }).join('\n').replace(/[→⇄↔]/g, ', ').replace(/\(\d{4}-[^)]*\)/g, '');
   const parts = text.split(/(?<=[.다함음임됨])\s+|\n/).filter(x => x.trim());
   const ko = speechSynthesis.getVoices().find(x => /ko/i.test(x.lang));
-  parts.forEach(p => { const u = new SpeechSynthesisUtterance(p); u.lang = 'ko-KR'; if (ko) u.voice = ko; u.rate = 1.02; speechSynthesis.speak(u); });
+  if (!parts.length) return toast('읽을 글이 없습니다.');
+  parts.forEach((p, i) => {
+    const u = new SpeechSynthesisUtterance(p); u.lang = 'ko-KR'; if (ko) u.voice = ko; u.rate = 1.02;
+    if (i === parts.length - 1) u.onend = () => btn.classList.remove('on');
+    speechSynthesis.speak(u);
+  });
   btn.classList.add('on'); toast('읽어주기를 시작합니다. 다시 누르면 멈춥니다.');
 }

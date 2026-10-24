@@ -122,7 +122,7 @@ function blankHtml(q, s) {
     if (x.br) return '<br><br>';
     if ('b' in x) {
       const len = Math.max(...q.ans[x.b].map(a => a.length));
-      return `<input class="blank" data-b="${x.b}" autocomplete="off" style="width:${Math.min(16, Math.max(4, len + 1.5))}em" value="${esc(saved[x.b] || '')}" aria-label="빈칸 ${x.b + 1}">`;
+      return `<input class="blank" data-b="${x.b}" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="${x.b < q.ans.length - 1 ? 'next' : 'done'}" style="width:${Math.min(16, Math.max(4, len + 1.5))}em" value="${esc(saved[x.b] || '')}" aria-label="빈칸 ${x.b + 1}">`;
     }
     return x.k === 'ar' ? `<span class="ar">${esc(x.t.trim())}</span>` : esc(x.t);
   }).join('');
@@ -156,7 +156,7 @@ function quizPlay(v) {
     st.ans[q.id] = q.q && q.type !== 'se' ? $$('.blank', v).map(x => x.value) : [$('#big').value];
     qSaveCur(st);
   });
-  v.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList.contains('blank')) { e.preventDefault(); const nx = e.target.parentElement.querySelector(`.blank[data-b="${+e.target.dataset.b + 1}"]`); nx ? nx.focus() : $('#check').click(); } });
+  onEnter(v, t => t.classList.contains('blank'), t => { const nx = v.querySelector(`.blank[data-b="${+t.dataset.b + 1}"]`); nx ? nx.focus() : $('#check')?.click(); });
   v.onclick = e => {
     const id = e.target.closest('[id]')?.id, h = e.target.closest('[data-h]')?.dataset.h;
     if (h) return hint(q, h);
@@ -168,12 +168,14 @@ function quizPlay(v) {
     const j = e.target.closest('[data-j]'); if (j) judge(q, j.dataset.j, e);
     const g = e.target.closest('[data-go]'); if (g) go(g.dataset.go);
   };
-  let sx = 0;
-  coin.addEventListener('touchstart', e => sx = e.touches[0].clientX, { passive: true });
-  coin.addEventListener('touchend', e => { const dx = e.changedTouches[0].clientX - sx; if (Math.abs(dx) > 80 && !e.target.closest('input,textarea')) { const st = qCur(); dx < 0 ? (st.i < n - 1 && move(st.i + 1)) : (st.i > 0 && move(st.i - 1)); } });
+  // 카드를 좌우로 밀어 넘기기 (위아래로 훑을 때·글자를 고를 때는 넘기지 않음)
+  let sx = 0, sy = 0;
+  coin.addEventListener('touchstart', e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+  coin.addEventListener('touchend', e => { const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; if (Math.abs(dx) > 80 && Math.abs(dx) > Math.abs(dy) * 1.5 && !e.target.closest('input,textarea') && getSelection().isCollapsed) { const st = qCur(); dx < 0 ? (st.i < n - 1 && move(st.i + 1)) : (st.i > 0 && move(st.i - 1)); } });
   function move(i) {
     const st = qCur(); const from = st.i; st.i = Math.max(0, Math.min(n - 1, i)); qSaveCur(st); snd('page');
-    $('#view').animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateX(${i > from ? -30 : 30}px)` }], 140).onfinish = () => go('quiz/play');
+    const vw = $('#view');
+    vw.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateX(${i > from ? -30 : 30}px)` }], 140).onfinish = () => { if (vw.isConnected) go('quiz/play'); };
   }
 }
 
@@ -187,6 +189,9 @@ function hint(q, h) {
 
 function grade(q, ev) {
   const st = qCur(), coin = $('#coin');
+  try { document.activeElement && document.activeElement.blur(); } catch (e) { }    // 폰 자판을 내려 결과가 가리지 않게
+  // 이미 채점한 문제는 다시 채점하지 않고 뒷면만 보여 준다 (복습 기록이 두 번 올라가지 않게)
+  if (st.res[q.id]) return showBack(q, st, true);
   let res;
   if (q.type === 'kw' || q.type === 'ph' || q.type === 'pa') {
     const vals = $$('.blank').map(x => x.value);
@@ -202,7 +207,7 @@ function grade(q, ev) {
   qSaveCur(st);
   if (res === 'no') { coin.classList.add('shake'); snd('bad'); buzz([40, 40, 80]); st.combo = 0; qSaveCur(st); srsMark(q.id, false); }
   if (res === 'ok') { cheer(st, ev); srsMark(q.id, true); }
-  setTimeout(() => { coin.classList.remove('shake'); showBack(q, qCur(), true); }, res === 'no' ? 420 : 120);
+  setTimeout(() => { coin.classList.remove('shake'); if (coin.isConnected) showBack(q, qCur(), true); }, res === 'no' ? 420 : 120);
 }
 function cheer(st, ev) {
   st.combo = (st.combo || 0) + 1; st.best = Math.max(st.best || 0, st.combo); qSaveCur(st);
@@ -220,6 +225,7 @@ function judge(q, j, ev) {
 
 function showBack(q, st, animate) {
   const back = $('#back'), coin = $('#coin'), res = st.res[q.id];
+  if (!back || !coin) return;          // 그사이 다른 화면으로 옮긴 경우
   const mine = (st.ans[q.id] || []).filter(Boolean);
   let body;
   if (q.type === 'kw' || q.type === 'ph' || q.type === 'pa') {
@@ -247,7 +253,7 @@ function showBack(q, st, animate) {
 
 function quizEnd(v) {
   setTitle('퀴즈 결과');
-  const s = qCur(); if (!s) return go('quiz');
+  const s = qCur(); if (!s || !s.ids.length) return go('quiz');
   const ok = s.ids.filter(id => s.res[id] === 'ok').length, p = Math.round(ok / s.ids.length * 100);
   v.innerHTML = `<div class="card rise" style="text-align:center"><div class="small">${esc(s.title)}</div><div class="h1">${p >= 80 ? '훌륭해요! 🏆' : p >= 50 ? '좋아요, 한 번 더! 💪' : '복습하면 금방 늘어요 📚'}</div>
     <div class="ring" id="ring" style="--p:0"><div><div><b>${ok}</b><span class="small"> / ${s.ids.length}</span><div class="small">정답률 ${p}%</div></div></div></div>
@@ -255,7 +261,8 @@ function quizEnd(v) {
   <div class="h2">다시 볼 문항</div>
   ${s.ids.map((id, i) => { const q = getQ(id); return !q || s.res[id] === 'ok' ? '' : `<div class="mItem" data-i="${i}" style="--c:${QT[q.type].c}"><span class="ico">${i + 1}</span><div class="tx"><b>${QT[q.type].n}</b><span>${esc(srcText(q))}</span></div></div>`; }).join('') || '<div class="empty">모두 맞혔습니다!</div>'}
   <div class="row" style="margin:14px 0"><button class="btn grow" id="again">⟲ 이 세트 처음부터</button><button class="btn ghost" data-go="quiz">인출 홈</button></div>`;
-  requestAnimationFrame(() => { let k = 0; const r = $('#ring'); const t = setInterval(() => { k += 2; r.style.setProperty('--p', Math.min(k, p)); if (k >= p) clearInterval(t); }, 16); });
+  const ring = $('#ring'); let k = 0;     // 다른 화면으로 넘어가면 바로 멈춘다
+  const tm = setInterval(() => { if (!ring.isConnected) return clearInterval(tm); k += 2; ring.style.setProperty('--p', Math.min(k, p)); if (k >= p) clearInterval(tm); }, 16);
   if (p >= 80) setTimeout(() => { snd('done'); burst(innerWidth / 2, innerHeight / 3, 60); }, 300);
   v.onclick = e => {
     const it = e.target.closest('[data-i]'); if (it) { const st = qCur(); st.i = +it.dataset.i; qSaveCur(st); go('quiz/play'); }

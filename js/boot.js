@@ -1,5 +1,5 @@
 // 시작: 접속코드 확인 → 열쇠 받기 → 암호화된 내용 풀기 → 앱 화면 불러오기
-// 규칙: 첫 사용일부터 15개월 · 폰 1 + 태블릿 1 · 교체 합쳐 1회 · 마지막 확인 뒤 2일(48시간)이 지나면 인터넷 확인 필수
+// 규칙: 첫 사용일부터 2년 6개월 · 폰 1 + 태블릿 1 · 교체 합쳐 1회 · 마지막 확인 뒤 2일(48시간)이 지나면 인터넷 확인 필수
 // 서버로 보내는 것: 접속코드 · 기기 식별값 · 기기 종류(폰/태블릿) · 기기 이름(예: Galaxy S24) 뿐. 메모·일정·기록은 보내지 않는다.
 'use strict';
 (function () {
@@ -160,7 +160,7 @@
   function codeScreen(msg, typed) {
     const L = ls.get(LK) || {};
     const val = String(typed ?? L.code ?? '').replace(/[^A-Za-z0-9-]/g, '');
-    const el = shell(`<div class="small">받으신 <b>접속코드</b>를 입력하세요.<br>처음 입력한 날부터 <b>15개월</b> 동안 쓸 수 있습니다.</div>
+    const el = shell(`<div class="small">받으신 <b>접속코드</b>를 입력하세요.<br>처음 입력한 날부터 <b>2년 6개월</b> 동안 쓸 수 있습니다.</div>
       ${msg ? `<div class="bootMsg">${msg}</div>` : ''}
       <div class="codeIn"><input id="bcode" placeholder="EL-0000-0000" maxlength="20" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="characters" enterkeyhint="go" value="${val}"></div>
       <button class="btn" id="bgo">확인</button>

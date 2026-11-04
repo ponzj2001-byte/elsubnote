@@ -14,7 +14,8 @@ const BOX_DAYS = [0, 1, 3, 7, 14, 30];
 const srsAll = () => store.get('srs', {});
 const addDays = (n, d = new Date()) => { const x = new Date(d); x.setDate(x.getDate() + n); return todayKey(x); };
 const qCur = () => store.get('qcur', null);
-const qSaveCur = s => { store.set('qcur', s); const all = store.get('qsets', {}); all[s.key] = s; const keys = Object.keys(all).sort((a, b) => all[b].at - all[a].at).slice(0, 30); store.set('qsets', Object.fromEntries(keys.map(k => [k, all[k]]))); };
+const qOpen = () => { const c = qCur(); return c && c.ids.length && Object.keys(c.res).length < c.ids.length ? c : null; };    // 아직 안 끝낸 세트
+const qSaveCur = s => { store.set('qcur', s); if (!s.key.startsWith('node:')) return; const all = store.get('qsets', {}); all[s.key] = s; const keys = Object.keys(all).sort((a, b) => all[b].at - all[a].at).slice(0, 30); store.set('qsets', Object.fromEntries(keys.map(k => [k, all[k]]))); };
 const srcText = q => q.src ? `서브노트 ${q.src.page}/${SN.total}쪽 · ${q.src.part} › ${q.src.nodeTitle} › ${q.src.sec}` : '내 메모 카드';
 const getQ = id => QBY[id] || (id.startsWith('my:') ? myCardQ(id.slice(3)) : null);
 function myCardQ(cid) {
@@ -60,10 +61,10 @@ function quizStart(o) {
     const nid = o.id; title = (NODES[nid]?.node.title || '') ; key = 'node:' + nid;
     ids = QZ.filter(q => q.src.node === nid && typeOk(q)).map(q => q.id);
   }
-  if (!ids.length) return toast(o.scope === 'review' ? '오늘 복습할 문제가 없습니다. 👍' : o.scope === 'wrong' ? '틀린 문제가 없습니다. 👍' : '고른 유형에 맞는 문제가 없습니다.');
+  if (!ids.length) return toast(o.scope === 'review' ? '오늘 복습할 문제가 없습니다. 👍' : o.scope === 'wrong' ? '틀린 문제가 없습니다. 👍' : o.scope === 'my' ? '아직 만든 카드가 없습니다. 메모지의 🃏 카드로 단추로 만듭니다.' : '고른 유형에 맞는 문제가 없습니다.');
   const saved = store.get('qsets', {})[key];
   const s = saved && saved.ids.length === ids.length && o.scope === 'node' ? saved : { key, title, ids, i: 0, ans: {}, res: {}, combo: 0, best: 0, at: Date.now() };
-  s.at = Date.now(); qSaveCur(s); snd('start'); go('quiz/play');
+  s.at = Date.now(); qSaveCur(s); snd('start'); go(Object.keys(s.res).length >= s.ids.length ? 'quiz/end' : 'quiz/play');    // 다 푼 세트는 결과부터
 }
 
 function srsMark(id, ok) {
@@ -77,13 +78,13 @@ route('quiz', (v, sub) => {
   if (sub === 'play') return quizPlay(v);
   if (sub === 'end') return quizEnd(v);
   setTitle('인출 퀴즈');
-  const cur = qCur(), srs = srsAll(), tk = todayKey();
+  const cur = qOpen(), srs = srsAll(), tk = todayKey();
   const due = Object.keys(srs).filter(id => srs[id].d <= tk && QBY[id]).length, wrong = Object.keys(srs).filter(id => srs[id].w).length;
   const tried = Object.values(srs), okN = tried.reduce((a, r) => a + r.ok, 0), allN = tried.reduce((a, r) => a + r.n, 0);
   const types = S.qTypes || Object.keys(QT);
   const boxes = [1, 2, 3, 4, 5].map(b => tried.filter(r => r.b === b).length);
   const cnt = t => QZ.filter(q => q.type === t).length;
-  v.innerHTML = `${cur && Object.keys(cur.res).length < cur.ids.length ? `<div class="qSetCard rise" id="resume" style="cursor:pointer"><div class="small" style="color:#ccfbf1">▶ 이어 풀기 · 마지막으로 푼 퀴즈</div><div class="h1">${esc(cur.title)} · ${cur.i + 1} / ${cur.ids.length}</div><div class="small" style="color:#e0e7ff">맞힌 문항 ${Object.values(cur.res).filter(x => x === 'ok').length}개 · 누르면 바로 이어집니다</div></div>` : ''}
+  v.innerHTML = `${cur ? `<div class="qSetCard rise" id="resume" style="cursor:pointer"><div class="small" style="color:#ccfbf1">▶ 이어 풀기 · 마지막으로 푼 퀴즈</div><div class="h1">${esc(cur.title)} · ${cur.i + 1} / ${cur.ids.length}</div><div class="small" style="color:#e0e7ff">맞힌 문항 ${Object.values(cur.res).filter(x => x === 'ok').length}개 · 누르면 바로 이어집니다</div></div>` : ''}
   <div class="stat3"><div><b>${QZ.length.toLocaleString()}</b><span>전체 문항</span></div><div><b>${allN ? Math.round(okN / allN * 100) : 0}%</b><span>내 정답률 (${allN}번)</span></div><div><b>${Object.keys(srs).length}</b><span>풀어 본 문항</span></div></div>
   <div class="feat" style="margin-top:10px">
     <div class="card" data-s="review" style="--c:#7e22ce"><b>↻ 오늘의 복습 ${due}</b><span class="small">맞힌 문제는 늦게, 틀린 문제는 빨리 다시</span></div>
@@ -129,9 +130,9 @@ function blankHtml(q, s) {
 }
 
 function quizPlay(v) {
-  const s = qCur(); if (!s) return go('quiz');
+  const s = qCur(); if (!s || !s.ids.length) { store.del('qcur'); return go('quiz'); }
   const n = s.ids.length; if (s.i >= n) s.i = n - 1;
-  const q = getQ(s.ids[s.i]); if (!q) { s.ids.splice(s.i, 1); qSaveCur(s); return s.ids.length ? go('quiz/play') : go('quiz'); }
+  const q = getQ(s.ids[s.i]); if (!q) { s.ids.splice(s.i, 1); qSaveCur(s); return go('quiz/play'); }
   const t = QT[q.type], long = ['se', 'd1', 'd2', 'my'].includes(q.type);
   setTitle('인출 · ' + s.title);
   const done = s.res[q.id];
@@ -165,13 +166,14 @@ function quizPlay(v) {
     if (id === 'prev') move(qCur().i - 1);
     if (id === 'next') { const st = qCur(); st.i === n - 1 ? go('quiz/end') : move(st.i + 1); }
     if (id === 'turn') { coin.classList.toggle('flip'); snd('flip'); }
+    if (id === 'cardDel' && confirm('이 카드를 지울까요?')) { store.set('myCards', store.get('myCards', []).filter(c => 'my:' + c.id !== q.id)); toast('카드를 지웠습니다.'); return go('quiz/play'); }
     const j = e.target.closest('[data-j]'); if (j) judge(q, j.dataset.j, e);
     const g = e.target.closest('[data-go]'); if (g) go(g.dataset.go);
   };
   // 카드를 좌우로 밀어 넘기기 (위아래로 훑을 때·글자를 고를 때는 넘기지 않음)
   let sx = 0, sy = 0;
   coin.addEventListener('touchstart', e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
-  coin.addEventListener('touchend', e => { const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; if (Math.abs(dx) > 80 && Math.abs(dx) > Math.abs(dy) * 1.5 && !e.target.closest('input,textarea') && getSelection().isCollapsed) { const st = qCur(); dx < 0 ? (st.i < n - 1 && move(st.i + 1)) : (st.i > 0 && move(st.i - 1)); } });
+  coin.addEventListener('touchend', e => { const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; if (Math.abs(dx) > 80 && Math.abs(dx) > Math.abs(dy) * 1.5 && !pinched() && !e.target.closest('input,textarea') && getSelection().isCollapsed) { const st = qCur(); dx < 0 ? (st.i < n - 1 && move(st.i + 1)) : (st.i > 0 && move(st.i - 1)); } });
   function move(i) {
     const st = qCur(); const from = st.i; st.i = Math.max(0, Math.min(n - 1, i)); qSaveCur(st); snd('page');
     const vw = $('#view');
@@ -246,7 +248,8 @@ function showBack(q, st, animate) {
   back.style.setProperty('--rc', v[2]);
   back.innerHTML = `<div class="verdict" style="color:${v[2]}"><span class="em">${v[0]}</span>${v[1]}<button class="btn ghost sm" id="turn" style="margin-left:auto">🪙 문제 면</button></div>${body}
     <div class="srcLine">출처 · <b>${esc(srcText(q))}</b></div>
-    ${q.src ? `<div class="row" style="margin-top:10px"><button class="btn ghost sm" data-go="read/${q.src.node}/b/${q.src.block}">❖ 서브노트 본문 보기</button></div>` : ''}`;
+    ${q.src ? `<div class="row" style="margin-top:10px"><button class="btn ghost sm" data-go="read/${q.src.node}/b/${q.src.block}">❖ 서브노트 본문 보기</button></div>` : ''}
+    ${q.type === 'my' ? '<div class="row" style="margin-top:10px"><button class="btn ghost sm" id="cardDel">🗑 이 카드 지우기</button></div>' : ''}`;
   if (animate) { snd('flip'); coin.classList.add('flip'); }
   const bar = $('.qzBar i'); if (bar) bar.style.width = ((st.i + 1) / st.ids.length * 100) + '%';
 }

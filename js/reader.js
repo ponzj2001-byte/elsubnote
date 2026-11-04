@@ -156,8 +156,9 @@ function selAction(k) {
     store.set('marks', marksAll().filter(m => !(m.block === id && m.s < e && m.e > s)));
     toast('표시를 지웠습니다.');
   } else if (k === 'bm') {
-    const list = bmsAll(); list.unshift({ id: 'b' + Date.now(), block: id, node: d.node.id, page: d.b.page, text, at: Date.now() });
-    store.set('bms', list); snd('pop'); buzz(15); toast('🔖 책갈피에 담았습니다.');
+    const list = bmsAll();
+    if (list.some(x => x.block === id && x.text === text)) toast('이미 책갈피에 있습니다.');
+    else { list.unshift({ id: 'b' + Date.now(), block: id, node: d.node.id, page: d.b.page, text, at: Date.now() }); store.set('bms', list); snd('pop'); buzz(15); toast('🔖 책갈피에 담았습니다.'); }
   } else if (k === 'memo') {
     getSelection().removeAllRanges(); hideSel();
     const z = document.querySelector(`.memoZone[data-page="${d.b.page}"]`);
@@ -197,23 +198,31 @@ function addMemo(zone, extra = {}) {
   const el = zone.querySelector(`[data-mid="${m.id}"]`); snd('pop'); buzz(12);
   el.querySelector('textarea').focus(); return el;
 }
-const memoTimers = {};
-function memoSave(el) {
-  const id = el.dataset.mid, list = memosAll(), m = list.find(x => x.id === id); if (!m) return;
+const memoTimers = {};       // 메모 id → 아직 저장하지 않은 입력 {t, el}
+function memoSave(el, quiet) {
+  const id = el.dataset.mid, list = memosAll(), m = list.find(x => x.id === id);
+  if (memoTimers[id]) { clearTimeout(memoTimers[id].t); delete memoTimers[id]; }
+  if (!m) return;
   m.title = el.querySelector('.mti').value; m.body = el.querySelector('.mtx').value; m.upd = Date.now();
-  store.set('memos', list);
+  if (!store.set('memos', list) || quiet) return;
   const s = el.querySelector('.saved'); s.classList.add('on'); snd('save'); setTimeout(() => s.classList.remove('on'), 1200);
 }
+// 앱을 닫거나 다른 앱으로 넘어갈 때·다른 화면으로 옮길 때: 쓰던 글을 기다리지 않고 바로 저장
+function memoFlush() { Object.values(memoTimers).forEach(x => memoSave(x.el, true)); }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') memoFlush(); });
+addEventListener('pagehide', memoFlush);
 function autoSize(t) { t.style.height = 'auto'; t.style.height = (t.scrollHeight + 4) + 'px'; }
 function bindMemos(root) {
+  onLeave(memoFlush);
   root.addEventListener('input', e => {
     const el = e.target.closest('.memo'); if (!el) return;
     if (e.target.tagName === 'TEXTAREA') autoSize(e.target);
-    clearTimeout(memoTimers[el.dataset.mid]); memoTimers[el.dataset.mid] = setTimeout(() => memoSave(el), 500);
+    const id = el.dataset.mid; clearTimeout(memoTimers[id]?.t); memoTimers[id] = { el, t: setTimeout(() => memoSave(el), 500) };
   });
   root.addEventListener('click', e => {
     const add = e.target.closest('.addMemo'); if (add) return addMemo(add.closest('.memoZone'));
     const el = e.target.closest('.memo'); if (!el) return;
+    if (memoTimers[el.dataset.mid]) memoSave(el, true);       // 방금 쓴 글까지 저장한 뒤 처리
     const list = memosAll(), m = list.find(x => x.id === el.dataset.mid); if (!m) return;
     const t = el.querySelector('.mtx');
     const dot = e.target.closest('[data-c]');
@@ -347,7 +356,8 @@ route('read', (v, id, mode, arg) => {
     if (!v.isConnected) return;
     let target = null;
     if (mode === 'b') target = v.querySelector(`.blk[data-id="${arg}"]`);
-    else if (mode === 'tag') target = $$('.ex', v).find(x => x.dataset.tags.split('|').some(t => tagKey(t) === arg))?.closest('.blk');
+    else if (mode === 'm') target = v.querySelector(`.memo[data-mid="${arg}"]`);
+    else if (mode === 'tag') target = $$('.ex', v).find(x => x.dataset.tags.split('|').some(t => tagKey(t) === arg))?.closest('.blk,.core');
     else { const p = store.get('pos'); if (p && p.node === id && p.block !== blks[0]?.dataset.id) target = v.querySelector(`.blk[data-id="${p.block}"]`); }
     if (target) { scrollToEl(target); if (mode) { target.classList.add('flash'); setTimeout(() => target.classList.remove('flash'), 2200); } }
     else if (mode === 'tag') toast('이 단원에는 그 기출 표기가 없습니다. 단원 처음부터 보여 드립니다.');
@@ -368,7 +378,7 @@ route('read', (v, id, mode, arg) => {
     if (id2 === 'tTts') tts(v, e.target);
   });
   v.addEventListener('dblclick', e => {
-    const blk = e.target.closest('.blk'); if (!blk || e.target.closest('.memo')) return;
+    const blk = e.target.closest('.blk'); if (!blk || e.target.closest('.memo,.ex,.pens')) return;
     const list = bmsAll(), had = list.some(x => x.block === blk.dataset.id);
     const d2 = BLOCKS[blk.dataset.id];
     store.set('bms', had ? list.filter(x => x.block !== blk.dataset.id) : [{ id: 'b' + Date.now(), block: blk.dataset.id, node: id, page: d2.b.page, text: blk.textContent.slice(0, 120), at: Date.now() }, ...list]);

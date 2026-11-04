@@ -11,10 +11,21 @@ function secOfPage(p) {
 const pageLoc = p => { const w = secOfPage(p); return `(통계분석서 ${p}/${ST.total}쪽${w ? ' · ' + w.c.num + ' ' + w.c.title + (w.s ? ' › ' + w.s.code + ' ' + w.s.title : '') : ''})`; };
 // 카드 문항 → 서브노트: 그 기출 표기가 있는 항목을 먼저 찾는다
 function rowKey(r) { return `${r[0]}-${String(r[1]).replace(/[(][^)]*[)]/g, '').replace(/[^A-Z0-9]/g, '')}`; }
+let _tagIdx = null;      // 기출 표기 → 그 표기가 있는 항목들 (표·상자 속까지)
+function tagIndex() {
+  if (_tagIdx) return _tagIdx;
+  _tagIdx = {};
+  const walk = (o, id) => {
+    if (!o || typeof o !== 'object') return;
+    if (o.k === 'ex') (o.tags || []).forEach(t => { const a = _tagIdx[tagKey(t)] = _tagIdx[tagKey(t)] || []; a.includes(id) || a.push(id); });
+    Object.values(o).forEach(x => walk(x, id));
+  };
+  Object.values(NODES).forEach(({ node }) => walk(node, node.id));
+  return _tagIdx;
+}
 function nodeForRow(name, key) {
-  const ids = ST.cardNode[name] || [];
-  const hit = ids.find(id => NODES[id] && JSON.stringify(NODES[id].node.secs).includes(key.split('-')[0]) && Object.values(BLOCKS).some(x => x.node.id === id && (x.b.runs || []).some(r => r.k === 'ex' && (r.tags || []).some(t => tagKey(t) === key))));
-  return hit || ids[0];
+  const ids = ST.cardNode[name] || [], has = tagIndex()[key] || [];
+  return ids.find(id => has.includes(id)) || has[0] || ids[0];
 }
 
 route('st', (v, sub, a, b) => {
@@ -52,7 +63,7 @@ function stPage(v, p) {
     <button class="btn ghost sm" id="zo">－</button><button class="btn ghost sm" id="zi">＋</button><button class="btn ghost sm" ${next ? `data-go="st/page/${next}"` : 'disabled'}>다음 ›</button></div>
   <div class="pageView" id="pv">${asImg(stImg(p), '통계분석서 ' + p + '쪽')}</div>
   ${link.length ? `<div class="row" style="flex-wrap:wrap;margin:10px 0">${link.map(c => { const nid = nodeOfCard(c.name); return `${nid ? `<button class="btn sm" data-go="read/${nid}">❖ 서브노트 ${esc(NODES[nid].node.title)}</button>` : ''}<button class="btn ghost sm" data-go="st/card/${esc(c.name)}">🗂 ${esc(c.name)} 카드</button>`; }).join('')}</div>` : ''}
-  <div class="row" style="margin:8px 0"><button class="btn ghost sm" id="bmPg">🔖 이 쪽 책갈피</button><input class="field" id="jump" type="number" min="1" max="${ST.total}" placeholder="쪽 번호로 이동" style="width:150px"></div>
+  <div class="row" style="margin:8px 0"><button class="btn ghost sm" id="bmPg">${bmsAll().some(x => x.st === p) ? '🔖 책갈피 빼기' : '🔖 이 쪽 책갈피'}</button><input class="field" id="jump" type="number" min="1" max="${ST.total}" placeholder="쪽 번호로 이동" style="width:150px"></div>
   ${memoZoneHtml('st', `st@${p}`, `통계 ${p}쪽에`)}`;
   let z = 1; const pv = $('#pv');
   const zoom = d => { z = Math.min(3, Math.max(1, z + d)); pv.style.setProperty('--z', z); snd('tap'); };
@@ -60,16 +71,23 @@ function stPage(v, p) {
   v.onclick = e => {
     const g = e.target.closest('[data-go]'); if (g) { snd('page'); return go(g.dataset.go); }
     if (e.target.id === 'zi') zoom(.5); if (e.target.id === 'zo') zoom(-.5);
-    if (e.target.id === 'bmPg') { const l = bmsAll(); const w = secOfPage(p); l.unshift({ id: 'b' + Date.now(), st: p, text: `통계 ${p}쪽 · ${w?.s?.title || w?.c.title || ''}`, at: Date.now() }); store.set('bms', l); snd('pop'); toast('🔖 통계 쪽을 책갈피했습니다.'); }
+    if (e.target.id === 'bmPg') {
+      const l = bmsAll(), w = secOfPage(p), had = l.some(x => x.st === p);
+      store.set('bms', had ? l.filter(x => x.st !== p) : [{ id: 'b' + Date.now(), st: p, text: `통계 ${p}쪽 · ${w?.s?.title || w?.c.title || ''}`, at: Date.now() }, ...l]);
+      e.target.textContent = had ? '🔖 이 쪽 책갈피' : '🔖 책갈피 빼기'; snd('pop'); toast(had ? '이 쪽 책갈피를 뺐습니다.' : '🔖 통계 쪽을 책갈피했습니다.');
+    }
   };
   const jump = el => { if (+el.value) go('st/page/' + Math.max(1, Math.min(ST.total, Math.round(+el.value)))); };
   v.onchange = e => { if (e.target.id === 'jump') jump(e.target); };
   onEnter(v, t => t.id === 'jump', jump);
   pv.addEventListener('dblclick', () => zoom(z > 1 ? -2 : 1));
   // 좌우로 밀어 쪽 넘기기 (위아래로 훑을 때는 넘기지 않음)
-  let sx = 0, sy = 0; pv.addEventListener('touchstart', e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
-  pv.addEventListener('touchend', e => { if (z > 1 || e.touches.length) return; const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) { const t = dx < 0 ? next : prev; t && (snd('page'), go('st/page/' + t)); } });
+  let sx = 0, sy = 0, multi = false; pv.addEventListener('touchstart', e => { multi = e.touches.length > 1; sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+  pv.addEventListener('touchend', e => { if (z > 1 || multi || e.touches.length || pinched()) return; const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) { const t = dx < 0 ? next : prev; t && (snd('page'), go('st/page/' + t)); } });
 }
+
+// 두 손가락으로 화면을 키워 둔 상태 (이때 옆으로 미는 것은 쪽 넘기기가 아니라 화면 옮기기)
+const pinched = () => (window.visualViewport?.scale || 1) > 1.05;
 
 function stCards(v) {
   setTitle('사상가 카드 99명');

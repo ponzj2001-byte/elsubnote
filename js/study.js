@@ -3,7 +3,15 @@
 const TAGC = ['#4338ca', '#0f766e', '#c2410c', '#be123c', '#7e22ce', '#0369a1', '#4d7c0f', '#a16207'];
 const plan = () => store.get('plan', {});
 const tlog = () => store.get('tlog', []);
-const minsOn = d => tlog().filter(x => x.d === d).reduce((a, x) => a + x.min, 0);
+// 화면을 그릴 때 같은 기록을 수백 번 풀지 않게, 저장 내용이 바뀔 때만 다시 푼다 (읽기 전용. 고칠 때는 plan()·tlog()를 쓴다)
+const _rc = {};
+function cacheRead(k, d, f = x => x) {
+  let raw = null; try { raw = localStorage.getItem(KEY + k); } catch (e) { }
+  if (_rc[k] && _rc[k].raw === raw) return _rc[k].v;
+  let v = d; try { if (raw != null) v = JSON.parse(raw); } catch (e) { }
+  _rc[k] = { raw, v: f(v) }; return _rc[k].v;
+}
+const minsOn = d => cacheRead('tlog', [], L => L.reduce((o, x) => { o[x.d] = (o[x.d] || 0) + x.min; return o; }, {}))[d] || 0;
 const fmtMin = m => m >= 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${m}분`;
 function streak() {
   let n = 0, d = new Date();
@@ -13,8 +21,8 @@ function streak() {
 }
 const dayOf = dk => { const [y, m, d] = dk.split('-').map(Number); return new Date(y, m - 1, d); };   // 'YYYY-MM-DD' → 이 기기 시간대의 그날
 function dayTodos(dk) {
-  const p = plan()[dk] || {}, wd = dayOf(dk).getDay();
-  const reps = store.get('reps', []).filter(r => dk >= r.from && (r.kind === 'daily' || (r.kind === 'weekly' && r.wd === wd)))
+  const p = cacheRead('plan', {})[dk] || {}, wd = dayOf(dk).getDay();
+  const reps = cacheRead('reps', []).filter(r => dk >= r.from && (r.kind === 'daily' || (r.kind === 'weekly' && r.wd === wd)))
     .map(r => ({ id: r.id, t: r.t, c: r.c, rep: r.kind, done: !!(p.repDone || {})[r.id], link: r.link }));
   return [...(p.todos || []), ...reps];
 }
@@ -30,8 +38,9 @@ route('my', (v, sub, a) => {
 });
 
 // ---------- 월 계획 ----------
+let planYm = null;       // 앱을 켜 둔 동안 보던 달. 새로 열면 이번 달부터
 function myPlan(el, ym) {
-  const now = new Date(); ym = ym || store.get('planYm', `${now.getFullYear()}-${pad(now.getMonth() + 1)}`); store.set('planYm', ym);
+  const now = new Date(); ym = ym || planYm || `${now.getFullYear()}-${pad(now.getMonth() + 1)}`; planYm = ym;
   const [Y, M] = ym.split('-').map(Number), first = new Date(Y, M - 1, 1), start = new Date(first); start.setDate(1 - first.getDay());
   const mg = store.get('monthGoal', {})[ym] || {}, P = plan(), tk = todayKey();
   const days = Array.from({ length: 42 }, (_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return d; });
@@ -145,7 +154,7 @@ function tmFinish(t2, auto) {
   const used = t2.mode === 'sw' ? elapsed(t2) : Math.min(elapsed(t2), tmTarget(t2)), min = Math.round(used / 60000);
   if (min >= 1 && !(t2.mode === 'pomo' && t2.phase === 'b')) {
     const L = tlog(), st = new Date((t2.run ? t2.at : Date.now()) - t2.acc);
-    L.push({ id: 'l' + Date.now(), d: todayKey(), s: `${pad(st.getHours())}:${pad(st.getMinutes())}`, min, tag: t2.tag, mode: t2.mode }); store.set('tlog', L);
+    L.push({ id: 'l' + Date.now(), d: todayKey(new Date(st.getTime() + used)), s: `${pad(st.getHours())}:${pad(st.getMinutes())}`, min, tag: t2.tag, mode: t2.mode }); store.set('tlog', L);
   }
   if (auto) { snd('chime'); buzz([300, 120, 300]); toast(t2.mode === 'pomo' ? (t2.phase === 'f' ? '🍅 집중 끝! 휴식하세요.' : '☕ 휴식 끝! 다시 집중.') : '⏰ 시간이 되었습니다!', 3500); }
   else snd('stop');
@@ -218,7 +227,7 @@ function myTimer(el) {
   function finish(t2, auto) { tmFinish(t2, auto); drawLogs(); drawSet(); $('#todayM').textContent = fmtMin(minsOn(todayKey())); }
   el.onclick = e => {
     const t2 = TM();
-    const md = e.target.closest('[data-md]'); if (md) { if (t2.run) return toast('진행 중에는 바꿀 수 없습니다. 먼저 끝내세요.'); tmSave(Object.assign(t2, { mode: md.dataset.md, acc: 0, phase: 'f' })); snd('tap'); return myTimer(el); }
+    const md = e.target.closest('[data-md]'); if (md) { if (t2.run) return toast('진행 중에는 바꿀 수 없습니다. 먼저 끝내세요.'); tmSave(Object.assign(t2, { mode: md.dataset.md, acc: 0, phase: 'f', warned: false })); snd('tap'); return myTimer(el); }
     const tg = e.target.closest('[data-tag]'); if (tg) { t2.tag = tg.dataset.tag; tmSave(t2); snd('tap'); return myTimer(el); }
     const mn = e.target.closest('[data-min]'); if (mn) { t2.target = +mn.dataset.min * 60000; tmSave(t2); drawSet(); return; }
     const ad = e.target.closest('[data-add]'); if (ad) { t2.target = Math.max(60000, t2.target + +ad.dataset.add * 60000); tmSave(t2); drawSet(); toast(`${t2.target / 60000}분`); return; }
@@ -240,15 +249,17 @@ function myMarks(el, pick) {
   const tabs = [['bm', `🔖 책갈피 ${bms.length}`], ['hl', `🖍 형광펜 ${mk.length}`], ['memo', `📝 메모 ${ms.length}`], ['trash', `🗑 ${tr.length}`]];
   const where = x => x.st ? `통계 ${x.st}쪽` : x.key ? (x.where === 'st' ? `통계 ${x.key.split('@')[1]}쪽` : `서브노트 ${x.key.split('@')[1]}쪽 · ${NODES[x.key.split('@')[0]]?.node.title || ''}`) : `서브노트 ${x.page}쪽 · ${NODES[x.node]?.node.title || ''}`;
   let items = [];
-  if (kind === 'bm') items = bms.map(x => ({ c: '#e11d48', i: '🔖', t: x.text, s: where(x), go: x.st ? `st/page/${x.st}` : `read/${x.node}/b/${x.block}` }));
-  if (kind === 'hl') items = mk.map(x => ({ c: x.kind === 'ul' ? '#e11d48' : 'var(--' + x.kind.replace('h', 'hl') + ')', i: x.kind === 'ul' ? 'U' : '🖍', t: x.text, s: where(x), go: `read/${x.node}/b/${x.block}` }));
-  if (kind === 'memo') items = ms.sort((a, b) => b.upd - a.upd).map(x => ({ c: '#4d7c0f', i: '📝', t: (x.title ? x.title + ' — ' : '') + (x.body || '(빈 메모)'), s: where(x), go: x.where === 'st' ? `st/page/${x.key.split('@')[1]}` : `read/${x.key.split('@')[0]}` }));
+  if (kind === 'bm') items = bms.map(x => ({ c: '#e11d48', i: '🔖', t: x.text, s: where(x), rm: x.id, go: x.st ? `st/page/${x.st}` : `read/${x.node}/b/${x.block}` }));
+  if (kind === 'hl') items = mk.map(x => ({ c: x.kind === 'ul' ? '#e11d48' : 'var(--' + x.kind.replace('h', 'hl') + ')', i: x.kind === 'ul' ? 'U' : '🖍', t: x.text, s: where(x), rm: x.id, go: `read/${x.node}/b/${x.block}` }));
+  if (kind === 'memo') items = ms.sort((a, b) => b.upd - a.upd).map(x => ({ c: '#4d7c0f', i: '📝', t: (x.title ? x.title + ' — ' : '') + (x.body || '(빈 메모)'), s: where(x), go: x.where === 'st' ? `st/page/${x.key.split('@')[1]}` : `read/${x.key.split('@')[0]}/m/${x.id}` }));
   if (kind === 'trash') items = tr.map(x => ({ c: '#64748b', i: '↺', t: (x.title || '') + ' ' + (x.body || ''), s: where(x) + ' · 눌러서 복구', restore: x.id }));
   el.innerHTML = `<div class="seg">${tabs.map(([k, n]) => `<button data-k="${k}" class="${k === kind ? 'on' : ''}">${n}</button>`).join('')}</div>
     <input class="field" id="mf" placeholder="이 목록에서 찾기">
-    <div class="card" id="ml">${items.map((x, i) => `<div class="mItem" data-i="${i}" style="--c:${x.c}"><span class="ico">${x.i}</span><div class="tx"><b>${esc(x.s)}</b><span>${esc(x.t)}</span></div></div>`).join('') || '<div class="empty">아직 없습니다.<br><span class="small">서브노트에서 글을 길게 눌러 고르면 형광펜·책갈피·메모를 할 수 있습니다.</span></div>'}</div>`;
+    <div class="card" id="ml">${items.map((x, i) => `<div class="mItem" data-i="${i}" style="--c:${x.c}"><span class="ico">${x.i}</span><div class="tx"><b>${esc(x.s)}</b><span>${esc(x.t)}</span></div>${x.rm ? `<button class="mDel" data-rm="${x.rm}" aria-label="지우기">✕</button>` : ''}</div>`).join('') || '<div class="empty">아직 없습니다.<br><span class="small">서브노트에서 글을 길게 눌러 고르면 형광펜·책갈피·메모를 할 수 있습니다.</span></div>'}</div>`;
   el.onclick = e => {
     const k = e.target.closest('[data-k]'); if (k) { store.set('marksTab', k.dataset.k); snd('tap'); return myMarks(el); }
+    const rm = e.target.closest('[data-rm]');
+    if (rm) { if (confirm(kind === 'bm' ? '이 책갈피를 지울까요?' : '이 표시를 지울까요?')) { const sk = kind === 'bm' ? 'bms' : 'marks'; store.set(sk, store.get(sk, []).filter(y => y.id !== rm.dataset.rm)); snd('tap'); myMarks(el); } return; }
     const it = e.target.closest('.mItem'); if (!it) return; const x = items[+it.dataset.i];
     if (x.restore) {
       const t = store.get('memoTrash', []), m = t.find(y => y.id === x.restore); if (!m) return myMarks(el);

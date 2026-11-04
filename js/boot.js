@@ -79,28 +79,49 @@
     if (urls.has(path)) return urls.get(path);
     const a = (window.ASSETS || {})[path]; if (!a) return '';
     if (!bundles.has(a[0])) bundles.set(a[0], fetchBin(a[0]));
-    const buf = await bundles.get(a[0]);
+    let buf;
+    try { buf = await bundles.get(a[0]); } catch (e) { bundles.delete(a[0]); throw e; }    // 실패한 묶음은 다음에 다시 받는다
     const u = URL.createObjectURL(new Blob([new Uint8Array(buf, a[1], a[2])], { type: a[3] }));
     urls.set(path, u); return u;
   };
   function hydrate(root) {
     root.querySelectorAll('img[data-asset]:not([src])').forEach(img => {
       img.setAttribute('src', 'data:image/gif;base64,R0lGODlhAQABAAAAACw='); img.classList.add('loading');
-      window.assetUrl(img.dataset.asset).then(u => { img.src = u; img.classList.remove('loading'); });
+      window.assetUrl(img.dataset.asset).then(u => { img.src = u; img.classList.remove('loading'); },
+        () => { img.classList.remove('loading'); window.toast && toast('그림을 받지 못했습니다. 인터넷에 연결한 뒤 다시 열어 주세요.'); });
     });
   }
   new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => n.nodeType === 1 && hydrate(n)))).observe(document.documentElement, { childList: true, subtree: true });
 
+  const loaded = new Set();          // 다시 시도할 때 이미 읽은 파일을 또 읽지 않게
   async function loadApp() {
     splash('내용을 여는 중…');
     const data = JSON.parse(await gunzip(await fetchBin('data.bin')));
     Object.assign(window, { SN: data.SN, SN_TOC: data.SN_TOC, QZ: data.QZ, ST: data.ST, ASSETS: data.ASSETS, DATA_VER: data.v });
-    for (const f of ['core', 'reader', 'stats', 'quiz', 'study', 'guide', 'main']) await new Promise((res, rej) => {
-      const s = document.createElement('script'); s.src = `js/${f}.js?v=${CFG.ver}`; s.onload = res; s.onerror = rej; document.body.appendChild(s);
-    });
+    for (const f of ['core', 'reader', 'stats', 'quiz', 'study', 'guide', 'main']) if (!loaded.has(f)) {
+      await new Promise((res, rej) => {
+        const s = document.createElement('script'); s.src = `js/${f}.js?v=${CFG.ver}`; s.onload = res; s.onerror = rej; document.body.appendChild(s);
+      });
+      loaded.add(f);
+    }
     $b('#bootScr')?.remove();
-    // 앱을 켜 둔 동안 6시간마다 다시 확인
-    setInterval(() => verify(false), 6 * 3600e3);
+    // 앱을 켜 둔 동안 다시 확인 (백그라운드에서는 타이머가 멈추므로 앱으로 돌아올 때도 본다)
+    setInterval(recheck, 3600e3);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') recheck(); });
+    setTimeout(fillCache, 20000);
+  }
+  // 마지막 확인 뒤 6시간이 지났으면 다시 확인. 2일이 넘도록 확인이 안 되면 앱을 켜 둔 채여도 잠금 화면으로 간다
+  async function recheck() {
+    const L = ls.get(LK); if (!L || Date.now() - (L.lastCheck || 0) < 6 * 3600e3) return;
+    if ((await verify(false)) === null && Date.now() - (L.lastCheck || 0) > GRACE) location.reload();
+  }
+  // 첫 설치 때 연결이 끊겨 내용 묶음을 덜 받았으면 마저 받아 둔다 (오프라인 공부용)
+  async function fillCache() {
+    try {
+      if (!navigator.onLine || !navigator.serviceWorker?.controller) return;
+      const idx = await (await fetch('c/index.json')).json();
+      for (const f of Object.keys(idx.files)) if (!(await caches.match('c/' + f))) await (await fetch('c/' + f + '?v=' + encodeURIComponent(CFG.dataVer || ''))).blob();
+    } catch (e) { }
   }
 
   // ---------- 화면 ----------
@@ -170,7 +191,7 @@
       <div class="tiny" style="max-width:320px">${reason === 'offline' || reason === 'network' || reason === 'clock'
         ? '서브노트·통계 내용과 내 메모·일정·기록은 이 기기에 그대로 있습니다. 확인이 끝나면 바로 다시 열립니다.'
         : '서브노트·통계 내용은 이 기기에서 지워졌거나 잠겼습니다. 내 메모·일정·기록은 이 기기에 남아 있어 백업으로 내보낼 수 있습니다.'}</div>`);
-    el.querySelector('#bre') && (el.querySelector('#bre').onclick = () => start());
+    el.querySelector('#bre') && (el.querySelector('#bre').onclick = () => boot());
     el.querySelector('#bnew') && (el.querySelector('#bnew').onclick = () => codeScreen());
     el.querySelector('#bbk').onclick = () => {
       const data = {}; Object.keys(localStorage).filter(k => k.startsWith('elsn.v1.') && k !== LK && k !== DK).forEach(k => { try { data[k.slice(8)] = JSON.parse(localStorage.getItem(k)); } catch (e) { } });
@@ -193,10 +214,12 @@
   };
 
   // ---------- 확인 ----------
+  const FINAL = ['nocode', 'revoked', 'expired', 'moved', 'device'];    // 서버가 분명히 거절한 경우에만 내용을 지운다
   async function verify(blocking) {
     const L = ls.get(LK); if (!L || !L.code) return false;
     try {
       const r = await ask('check', L.code);
+      if (!r.ok && !FINAL.includes(r.why)) return null;
       if (!r.ok) { await wipe(r.why, r.expires ? { expires: r.expires, first: r.first } : null); if (blocking) lockedScreen(r.why); else location.reload(); return false; }
       if (r.key && !(await kget('content'))) await saveKey(r.key);
       Object.assign(L, { lastCheck: r.now, lastSeen: Date.now(), first: r.first, expires: r.expires, kind: r.kind }); delete L.locked; ls.set(LK, L);
@@ -228,7 +251,13 @@
       if (ok === null) return lockedScreen('clock');
       checked = true; L = ls.get(LK); KEY = await kget('content');
     }
-    if (L.expires && new Date(L.expires + 'T23:59:59+09:00').getTime() < now) { await wipe('expired'); return lockedScreen('expired'); }
+    if (L.expires && new Date(L.expires + 'T23:59:59+09:00').getTime() < now) {
+      // 기기 시계만 앞서 있을 수도 있으니 서버에 먼저 묻는다. 서버가 아직 쓸 수 있다고 하면 지우지 않는다
+      const ok = checked || await verify(true);
+      if (ok === false) return;
+      if (ok === null) { await wipe('expired'); return lockedScreen('expired'); }
+      checked = true; L = ls.get(LK); KEY = await kget('content');
+    }
     const stale = !checked && (!L.lastCheck || now - L.lastCheck > GRACE || !KEY);
     if (stale) {
       const ok = await verify(true);
@@ -241,6 +270,7 @@
     }
     try { await loadApp(); } catch (e) { console.error(e); lockedScreen('network'); }
   }
+  function boot() { start().catch(e => { console.error(e); lockedScreen('network'); }); }      // 저장소 오류 등으로 멈춰 있지 않게
   if (location.protocol !== 'file:' && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
-  start();
+  boot();
 })();

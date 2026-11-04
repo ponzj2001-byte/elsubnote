@@ -58,7 +58,9 @@ function toast(msg, ms = 1900) {
   clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), ms);
 }
 function sheet(html, onOpen) {
-  const s = $('#sheet'); $('#sheetBody').innerHTML = html; s.hidden = false;
+  const s = $('#sheet'), b = $('#sheetBody');
+  b.onclick = b.oninput = null;          // 앞 시트의 동작이 남지 않게
+  b.innerHTML = html; s.hidden = false;
   s.onclick = e => { if (e.target === s) closeSheet(); };
   onOpen && onOpen($('#sheetBody'));
 }
@@ -227,7 +229,15 @@ function mergeKey(k, cur, inc) {
   if (Array.isArray(cur) && Array.isArray(inc)) {
     if (!cur.concat(inc).every(x => x && x.id != null)) return cur;
     const by = new Map(cur.map(x => [x.id, x]));
-    inc.forEach(x => by.set(x.id, by.has(x.id) ? newer(by.get(x.id), x) : x));
+    inc.forEach(x => {
+      const a = by.get(x.id); if (!a) return by.set(x.id, x);
+      const keep = newer(a, x); by.set(x.id, keep);
+      // 같은 메모를 두 기기에서 다르게 고쳤으면 새 글을 두고, 옛 글은 새 메모지로 남긴다 (여러 번 불러와도 한 장만)
+      if (k === 'memos' && ((a.title || '') !== (x.title || '') || (a.body || '') !== (x.body || ''))) {
+        const old = keep === a ? x : a, id = old.id + '~' + (old.upd || old.at || 0);
+        if (!by.has(id)) by.set(id, Object.assign({}, old, { id, title: ((old.title || '') + ' (다른 기기에서 쓴 글)').trim() }));
+      }
+    });
     const out = [...by.values()];
     return ['bms', 'memoTrash'].includes(k) ? out.sort((a, b) => (b.at || 0) - (a.at || 0)) : out;
   }

@@ -281,7 +281,7 @@ mark.ul{background:none;text-decoration:underline;text-decoration-color:var(--ro
 .sGrid div{background:var(--card2);border-radius:10px;padding:6px 8px}
 .sGrid b{display:block;font-size:1.05rem}
 .sGrid span{font-size:.66rem;color:var(--muted)}
-.yStrip{display:grid;grid-template-columns:repeat(18,1fr);gap:2px;margin:8px 0}
+.yStrip{display:grid;grid-template-columns:repeat(19,1fr);gap:2px;margin:8px 0}
 .yStrip i{font-style:normal;font-size:.6rem;text-align:center;padding:4px 0;border-radius:4px;background:var(--card2);color:var(--muted);font-weight:800}
 .yStrip i.on{background:#15803d;color:#fff;animation:pop .5s both}
 .qRows{border-radius:12px;overflow:hidden;border:1px solid var(--line);margin:8px 0}

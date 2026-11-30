@@ -1,4 +1,4 @@
-// 기출통계: 차례(Ⅰ~Ⅹ) · 123쪽 쪽 보기(그림+확대+메모) · 사상가 카드 99명(서브노트로 이동) · 먼저 볼 사상가
+// 기출통계: 차례(Ⅰ~Ⅹ) · 129쪽 쪽 보기(그림+확대+메모) · 사상가 카드 99명(서브노트로 이동) · 먼저 볼 사상가
 'use strict';
 const CH_COLOR = { 'Ⅰ': '#334155', 'Ⅱ': '#4338ca', 'Ⅲ': '#0f766e', 'Ⅳ': '#c2410c', 'Ⅴ': '#be123c', 'Ⅵ': '#7e22ce', 'Ⅶ': '#0369a1', 'Ⅷ': '#a16207', 'Ⅸ': '#4d7c0f', 'Ⅹ': '#92400e' };
 const AREA_COLOR = { '서양윤리': '#2563eb', '동양윤리': '#dc2626', '한국윤리': '#15803d', '사회사상': '#7c3aed', '도덕교육': '#ea580c', '응용윤리': '#0891b2', '통일·북한': '#64748b' };
@@ -35,12 +35,12 @@ route('st', (v, sub, a, b) => {
   if (sub === 'prio') return stPrio(v);
   setTitle('기출통계분석');
   const mainCards = Object.values(ST.cards).filter(c => !c.mini).length;
-  v.innerHTML = `<div class="small" style="margin:6px 2px">『18년치 윤리임용 기출 통계 데이터 초정밀 분석 및 해설』 전 ${ST.total}쪽 · 장마다 고유색</div>
+  v.innerHTML = `<div class="small" style="margin:6px 2px">『19년치 윤리임용 기출 통계 데이터 초정밀 분석 및 해설』 전 ${ST.total}쪽 · 장마다 고유색</div>
   <div class="feat">
     <div class="card rise" data-go="st/prio" style="--c:#c2410c"><b>🏁 먼저 볼 사상가</b><span class="small">예측·누적·최근·공백·서술형 기준</span></div>
     <div class="card rise" data-go="st/cards" style="--c:#15803d"><b>🗂 사상가 카드 99명</b><span class="small">카드 ${mainCards}명 + 2~4회·1회 → 서브노트 연결</span></div>
-    <div class="card rise" data-go="st/page/33" style="--c:#4338ca"><b>📊 18년 누적 순위</b><span class="small">4-1 · 33쪽</span></div>
-    <div class="card rise" data-go="st/page/${ST.toc.find(c => c.num === 'Ⅷ').secs[1]?.page || 95}" style="--c:#a16207"><b>🔮 2027~2029 예측</b><span class="small">8-2 사상가 예측 순위</span></div>
+    <div class="card rise" data-go="st/page/33" style="--c:#4338ca"><b>📊 19년 누적 순위</b><span class="small">4-1 · 33쪽</span></div>
+    <div class="card rise" data-go="st/page/${ST.toc.find(c => c.num === 'Ⅷ').secs[1]?.page || 99}" style="--c:#a16207"><b>🔮 2028~2030 예측</b><span class="small">8-2 사상가 예측 순위</span></div>
   </div>
   <div class="row" style="margin:12px 0 4px"><button class="btn ghost sm" data-go="st/page/1">📖 처음 쪽부터 넘겨 보기</button><button class="btn ghost sm" data-go="st/page/2">차례 쪽</button></div>
   ${ST.toc.map(c => `<div class="chap rise" style="--c:${CH_COLOR[c.num]}"><div class="chH"><span class="rn">${c.num}</span><b>${esc(c.title)}</b><span class="pg">${c.page}쪽 ▾</span></div>
@@ -107,7 +107,7 @@ function stCard(v, name, hiKey) {
   if (!c) { v.innerHTML = `<div class="card empty">${esc(name)} 카드가 없습니다.</div>`; return; }
   setTitle(name + ' 기출 카드');
   const nids = ST.cardNode[name] || [];
-  const yrs = Array.from({ length: 18 }, (_, i) => 2009 + i);
+  const yrs = Array.from({ length: 19 }, (_, i) => 2009 + i);
   const col = AREA_COLOR[c.area] || '#be123c';
   v.innerHTML = `<div class="small">${pageLoc(c.page)}</div>
   <div class="stCard rise" style="--ac:${col}"><h2>${esc(name)} ${c.area ? `<span class="chip fill" style="color:${col}"><span>${esc(c.area)}</span></span>` : ''}${(c.types || []).map(t => `<span class="chip" style="color:${col}">${esc(t)}</span>`).join('')}${c.mini ? `<span class="chip" style="color:var(--muted)">${c.count}회 · 작은 카드</span>` : ''}</h2>
@@ -129,7 +129,7 @@ function stCard(v, name, hiKey) {
   };
 }
 
-const PRIO = { p3: ['3년 안 출제 확률', x => x.p3 >= 99.5 ? '99%+' : x.p3 + '%', 1], cum: ['18년 누적', x => x.cum + '문항', 1], recent5: ['최근 5년', x => x.recent5 + '문항', 1], gap: ['오래 안 나옴', x => x.gap + '년', 1], essay: ['서술형 비중', x => x.essay + '%', 1] };
+const PRIO = { p3: ['3년 안 출제 확률', x => x.p3 >= 99.5 ? '99%+' : x.p3 + '%', 1], cum: ['19년 누적', x => x.cum + '문항', 1], recent5: ['최근 5년', x => x.recent5 + '문항', 1], gap: ['오래 안 나옴', x => x.gap + '년', 1], essay: ['서술형 비중', x => x.essay + '%', 1] };
 function stPrio(v) {
   setTitle('먼저 볼 사상가');
   const by = store.get('prioBy', 'p3'), area = store.get('prioArea', ''), done = store.get('prioDone', {}), minCum = by === 'gap' || by === 'essay' ? 5 : 0;

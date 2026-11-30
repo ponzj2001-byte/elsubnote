@@ -292,7 +292,7 @@ route('read', (v, id, mode, arg) => {
   <div class="reader2"><aside class="side">${node.secs.map((s, i) => `<a href="#" data-sec="${i}">${s.num} ${esc(s.title)}</a>`).join('')}</aside><div class="main">
   <div class="thHead"><span class="partChip">${part.num} ${esc(part.name)}</span><h1>${esc(node.title)}</h1><div class="meta">${esc(node.meta || '')}</div>
     <div class="loc">${locText(node, part, node.page)}</div>
-    <div class="badges">${node.badge ? `<span class="badge">${esc(node.badge)}</span>` : ''}${cards.slice(0, 4).map(c => `<span class="badge stat" data-card="${esc(c.name)}">📊 ${esc(c.name)} 18년 ${c.rows.length}문항${c.types ? ' · ' + c.types.join(' · ') : ''}${c.years.length ? ' · 최근 ' + Math.max(...c.years) : ''}</span>`).join('')}</div></div>
+    <div class="badges">${node.badge ? `<span class="badge">${esc(node.badge)}</span>` : ''}${cards.slice(0, 4).map(c => `<span class="badge stat" data-card="${esc(c.name)}">📊 ${esc(c.name)} 19년 ${c.rows.length}문항${c.types ? ' · ' + c.types.join(' · ') : ''}${c.years.length ? ' · 최근 ' + Math.max(...c.years) : ''}</span>`).join('')}</div></div>
   <div class="rdTools"><button class="btn ghost sm" id="tKw">🙈 핵심어 가리기</button><button class="btn ghost sm" id="tTts">🔊 읽어주기</button>
     <button class="btn ghost sm" id="tHub">🧭 허브</button><button class="btn ghost sm" id="tFs">가 글자 크기</button></div>`;
   if (node.core) html += `<div class="core"><div class="ct">핵심 압축</div>${node.core.paras.map(p => `<p>${runsHtml(p).replace(/ \/ /g, '<br>')}</p>`).join('')}<div class="chips">${node.core.chips.map(c => `<span>${esc(c)}</span>`).join('')}</div></div>`;
